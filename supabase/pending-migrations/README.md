@@ -11,3 +11,10 @@ To activate the "Música por función" pilot:
 3. In Settings → "Música por función", choose table, upload MP3, seconds, player screen, save, enable.
 
 Isolated verification: `bash supabase/pending-migrations/test/run.sh` (local throwaway Postgres).
+
+## v2: song library + many rules (`20261129190000_music_multi_track.sql`)
+Apply after the v1 file, byte-for-byte, same authorisation. Adds `music_tracks`, rules keyed by
+table + button (1-4) + gesture (single/double, exact), rule removal keeps past orders, songs used
+by a rule cannot be deleted, and the enqueue reads any mapped physical event. A saved v1 rule is
+converted to a library song + "button 1, double tap" rule and stays in its on/off state.
+Storage: same private `show-music` bucket; new uploads go under `tracks/`.

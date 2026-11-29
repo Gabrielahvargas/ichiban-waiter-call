@@ -1,25 +1,33 @@
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n";
+import type {
+  MusicAdminApi,
+  MusicAdminState,
+  MusicRule,
+  MusicScreen,
+  RuleDraft,
+} from "@/modules/music/admin-api";
 import {
   createMusicUpload,
+  deleteMusicRule,
+  deleteMusicTrack,
   finalizeMusicUpload,
   getMusicAdmin,
   getMusicPreviewUrl,
   saveMusicRule,
 } from "@/modules/music/admin.functions";
 import { ShowEngine } from "@/modules/music/engine";
-import { checkUploadMeta, musicRuleSchema, parseSeconds } from "@/modules/music/validation";
+import { BUTTONS, GESTURES } from "@/modules/music/targets";
+import { checkUploadMeta, musicRuleSchema, parseSeconds, slotTaken } from "@/modules/music/validation";
 
-type Admin = Awaited<ReturnType<typeof getMusicAdmin>>;
-type Screens = Extract<Admin, { available: true }>["screens"];
 const HEARTBEAT_STALE_MS = 2 * 60 * 1000;
 
-function probeDuration(url: string): Promise<number | null> {
+export function probeDuration(url: string): Promise<number | null> {
   return new Promise((resolve) => {
     const a = new Audio();
     a.preload = "metadata";
@@ -44,76 +52,79 @@ function putWithProgress(url: string, file: File, onPct: (n: number) => void): P
   });
 }
 
-export function MusicRuleCard() {
-  const { t } = useI18n();
+/** Real API: admin-checked server functions, private bucket, signed links. */
+function useServerMusicApi(): MusicAdminApi {
   const load = useServerFn(getMusicAdmin);
   const mkUpload = useServerFn(createMusicUpload);
   const finalize = useServerFn(finalizeMusicUpload);
   const save = useServerFn(saveMusicRule);
-  const previewUrl = useServerFn(getMusicPreviewUrl);
-
-  const [admin, setAdmin] = useState<Admin | null>(null);
-  const [enabled, setEnabled] = useState(false);
-  const [table, setTable] = useState<number | null>(null);
-  const [secondsRaw, setSecondsRaw] = useState("20");
-  const [screenId, setScreenId] = useState<string | null>(null);
-  const [track, setTrack] = useState<{ path: string; name: string; seconds: number | null } | null>(
-    null,
+  const delRule = useServerFn(deleteMusicRule);
+  const delTrack = useServerFn(deleteMusicTrack);
+  const preview = useServerFn(getMusicPreviewUrl);
+  return useMemo(
+    () => ({
+      load: () => load(),
+      async upload(file, durationSeconds, onPct) {
+        const u = await mkUpload({ data: { fileName: file.name, size: file.size } });
+        if (!u.ok) return u;
+        if (!(await putWithProgress(u.uploadUrl, file, onPct)))
+          return { ok: false as const, error: "upload" };
+        return finalize({ data: { path: u.path, fileName: file.name, durationSeconds } });
+      },
+      previewUrl: async (trackId) => (await preview({ data: { trackId } })).url,
+      saveRule: (rule) => save({ data: rule as never }),
+      removeRule: (id) => delRule({ data: { id } }),
+      removeTrack: (id) => delTrack({ data: { id } }),
+    }),
+    [load, mkUpload, finalize, save, delRule, delTrack, preview],
   );
-  const [localUrl, setLocalUrl] = useState<string | null>(null);
+}
+
+const EMPTY: RuleDraft = {
+  id: null,
+  enabled: false,
+  tableNumber: null,
+  button: 1,
+  gesture: "double_click",
+  trackId: null,
+  durationSeconds: 20,
+  screenId: null,
+};
+
+export function MusicRuleCard({ api: injected }: { api?: MusicAdminApi } = {}) {
+  const serverApi = useServerMusicApi();
+  const api = injected ?? serverApi;
+  return <MusicLibrary api={api} />;
+}
+
+function MusicLibrary({ api }: { api: MusicAdminApi }) {
+  const { t } = useI18n();
+  const [state, setState] = useState<MusicAdminState | null>(null);
+  const [draft, setDraft] = useState<RuleDraft | null>(null);
+  const [secondsRaw, setSecondsRaw] = useState("20");
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [pct, setPct] = useState<number | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
   const engine = useRef<ShowEngine | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const reload = () =>
+    api
+      .load()
+      .then(setState)
+      .catch(() => setState({ available: false, reason: "error" }));
   useEffect(() => {
-    load()
-      .then((a) => {
-        setAdmin(a);
-        if (a.available && a.rule) {
-          setEnabled(a.rule.enabled);
-          setTable(a.rule.table_number);
-          setSecondsRaw(String(a.rule.duration_seconds));
-          setScreenId(a.rule.target_screen_id);
-          if (a.rule.track_path)
-            setTrack({
-              path: a.rule.track_path,
-              name: a.rule.track_name ?? "",
-              seconds: a.rule.track_duration_seconds,
-            });
-        }
-      })
-      .catch(() => setAdmin({ available: false, reason: "error" }));
+    void reload();
     return () => engine.current?.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const available = admin?.available === true;
-  const tables = available ? admin.tables : [];
-  const screens: Screens = available ? admin.screens : [];
-
-  function form() {
-    return {
-      enabled,
-      trigger: "chef_button_double_click" as const,
-      tableNumber: table,
-      durationSeconds: parseSeconds(secondsRaw),
-      screenId,
-      trackPath: track?.path ?? null,
-      trackName: track?.name ?? null,
-      trackDurationSeconds: track?.seconds ? Math.round(track.seconds * 10) / 10 : null,
-    };
-  }
-  function validate(f = form()) {
-    const r = musicRuleSchema.safeParse(f);
-    const errs: Record<string, string> = {};
-    if (!r.success) for (const i of r.error.issues) errs[String(i.path[0])] ??= i.message;
-    setErrors(errs);
-    return r.success;
-  }
+  const ok = state?.available === true ? state : null;
+  const off = !ok || busy;
+  const trackName = (id: string | null) => ok?.tracks.find((x) => x.id === id)?.fileName ?? "—";
+  const screenName = (id: string | null) => ok?.screens.find((x) => x.id === id)?.name ?? "—";
 
   async function onFile(file: File) {
     setUploadErr(null);
@@ -121,17 +132,13 @@ export function MusicRuleCard() {
     if (meta !== "ok") return setUploadErr(meta);
     const local = URL.createObjectURL(file);
     const seconds = await probeDuration(local);
+    URL.revokeObjectURL(local);
     setPct(0);
     try {
-      const u = await mkUpload({ data: { fileName: file.name, size: file.size } });
-      if (!u.ok) throw new Error(u.error);
-      if (!(await putWithProgress(u.uploadUrl, file, setPct))) throw new Error("upload");
-      const fin = await finalize({ data: { path: u.path } });
-      if (!fin.ok) throw new Error(fin.error);
-      setTrack({ path: u.path, name: file.name, seconds });
-      setLocalUrl(local);
+      const r = await api.upload(file, seconds, setPct);
+      if (!r.ok) throw new Error(r.error);
+      await reload();
     } catch (e) {
-      URL.revokeObjectURL(local);
       const m = e instanceof Error ? e.message : "upload";
       setUploadErr(["not_mp3", "too_big", "empty"].includes(m) ? m : "upload");
     } finally {
@@ -140,213 +147,398 @@ export function MusicRuleCard() {
     }
   }
 
-  async function togglePreview() {
+  async function togglePreview(key: string, trackId: string, seconds: number) {
     engine.current ??= new ShowEngine();
-    if (previewing) return engine.current.stop();
-    const secs = parseSeconds(secondsRaw);
-    if (!secs || !track) return validate();
-    const url =
-      localUrl ??
-      (await previewUrl({ data: { path: track.path } }).catch(() => ({ url: null }))).url;
-    if (!url) return toast.error(t("music.err_preview"));
-    const r = await engine.current.play({ url, seconds: secs, onEnd: () => setPreviewing(false) });
-    if (r === "started") setPreviewing(true);
+    if (playing) {
+      const was = playing;
+      engine.current.stop();
+      if (was === key) return;
+    }
+    const url = await api.previewUrl(trackId).catch(() => null);
+    if (!url) {
+      toast.error(t("music.err_preview"));
+      return;
+    }
+    const r = await engine.current.play({ url, seconds, onEnd: () => setPlaying(null) });
+    if (r === "started") setPlaying(key);
     else toast.error(t("music.err_preview"));
   }
 
-  async function onSave() {
-    const f = form();
-    if (!validate(f)) return;
+  function startEdit(r: MusicRule | null) {
+    const d = r ? { ...r } : { ...EMPTY };
+    setDraft(d);
+    setSecondsRaw(String(d.durationSeconds ?? ""));
+    setErrors({});
+  }
+
+  function validate(d: RuleDraft) {
+    const r = musicRuleSchema.safeParse(d);
+    const errs: Record<string, string> = {};
+    if (!r.success) for (const i of r.error.issues) errs[String(i.path[0])] ??= i.message;
+    if (
+      ok &&
+      d.tableNumber !== null &&
+      d.button !== null &&
+      d.gesture !== null &&
+      slotTaken(ok.rules, {
+        id: d.id,
+        tableNumber: d.tableNumber,
+        button: d.button,
+        gesture: d.gesture,
+      })
+    )
+      errs["button"] ??= "slot_taken";
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  }
+
+  async function saveRule(d: RuleDraft, closeEditor: boolean) {
+    if (!validate(d)) return false;
     setBusy(true);
     try {
-      const r = await save({ data: f as never });
+      const r = await api.saveRule(d);
       if (!r.ok) {
         setErrors({ form: r.error });
-        toast.error(t("music.err_save"));
-        return;
+        toast.error(t(`music.err_${r.error}` as never));
+        return false;
       }
-      const sc = screens.find((s) => s.id === screenId)?.name ?? "—";
-      toast.success(
-        enabled
-          ? t("music.saved", {
-              table: String(table),
-              fn: t("music.triggerChef"),
-              s: String(f.durationSeconds),
-              screen: sc,
-            })
-          : t("music.savedOff"),
-      );
+      toast.success(t("music.saved"));
+      if (closeEditor) setDraft(null);
+      await reload();
+      return true;
     } catch {
       toast.error(t("music.err_save"));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  function screenLabel(s: Screens[number]) {
+  async function remove(kind: "rule" | "track", id: string) {
+    if (kind === "rule" && !window.confirm(t("music.confirmRemove"))) return;
+    setBusy(true);
+    try {
+      const r = kind === "rule" ? await api.removeRule(id) : await api.removeTrack(id);
+      if (!r.ok) toast.error(t(`music.err_${r.error}` as never));
+      else toast.success(t("music.removed"));
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function screenLabel(s: MusicScreen) {
     const stale =
       !s.lastSeenAt || Date.now() - new Date(s.lastSeenAt).getTime() > HEARTBEAT_STALE_MS;
-    const audio = s.audioState
-      ? t(`music.audio_${s.audioState}` as never)
-      : t("music.audio_locked");
+    const audio = s.audioState ? t(`music.audio_${s.audioState}` as never) : t("music.audio_locked");
     return `${s.name} — ${stale ? t("music.disconnected") : audio}`;
   }
 
   const input =
     "mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-foreground disabled:opacity-60";
+  const btn = "rounded-md border border-border px-3 py-1.5 text-sm font-medium disabled:opacity-50";
   const err = (k: string) =>
     errors[k] && (
       <p className="mt-1 text-sm text-destructive">{t(`music.err_${errors[k]}` as never)}</p>
     );
-  const off = !available || busy;
 
   return (
     <section className="rounded-xl border border-border bg-card p-5 lg:col-span-2">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-semibold uppercase tracking-wide">
-          {t("music.title")}
-        </h2>
-        <label className="flex items-center gap-2 text-sm font-medium">
-          {t("music.enabled")}
-          <Switch
-            checked={enabled}
-            disabled={off}
-            onCheckedChange={(v) => {
-              setEnabled(v);
-              if (v) validate({ ...form(), enabled: true });
-            }}
-          />
-        </label>
-      </div>
+      <h2 className="mb-2 font-display text-xl font-semibold uppercase tracking-wide">
+        {t("music.title")}
+      </h2>
       <p className="mb-4 text-sm text-muted-foreground">{t("music.intro")}</p>
-      {admin && !available && (
+      {state && !ok && (
         <p className="mb-4 rounded-md border border-border bg-muted p-3 text-sm" role="status">
           {t("music.unavailable")}
         </p>
       )}
-      <div className="grid gap-4 md:grid-cols-2">
-        <label className="block text-sm font-medium">
-          {t("music.trigger")}
-          <select
-            className={input}
-            disabled={off}
-            value="chef_button_double_click"
-            onChange={() => undefined}
-          >
-            <option value="chef_button_double_click">{t("music.triggerChef")}</option>
-          </select>
-        </label>
-        <label className="block text-sm font-medium">
-          {t("music.table")}
-          <select
-            className={input}
-            disabled={off}
-            value={table ?? ""}
-            onChange={(e) => setTable(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">{t("music.chooseTable")}</option>
-            {tables.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-          {err("tableNumber")}
-        </label>
-        <label className="block text-sm font-medium">
-          {t("music.duration")}
-          <input
-            className={input}
-            disabled={off}
-            inputMode="numeric"
-            value={secondsRaw}
-            onChange={(e) => setSecondsRaw(e.target.value)}
-            onBlur={() => validate()}
-          />
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {t("music.durationHelp")}
-          </span>
-          {err("durationSeconds")}
-        </label>
-        <label className="block text-sm font-medium">
-          {t("music.player")}
-          <select
-            className={input}
-            disabled={off}
-            value={screenId ?? ""}
-            onChange={(e) => setScreenId(e.target.value || null)}
-          >
-            <option value="">{t("music.choosePlayer")}</option>
-            {screens.map((s) => (
-              <option key={s.id} value={s.id}>
-                {screenLabel(s)}
-              </option>
-            ))}
-          </select>
-          {err("screenId")}
-        </label>
-        <div className="md:col-span-2">
-          <span className="block text-sm font-medium">{t("music.file")}</span>
-          <div className="mt-1 flex flex-wrap items-center gap-3 rounded-md border border-input p-3">
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".mp3,audio/mpeg"
-              className="hidden"
-              onChange={(e) => e.target.files?.[0] && void onFile(e.target.files[0])}
-            />
-            <button
-              type="button"
-              disabled={off || pct !== null}
-              onClick={() => fileRef.current?.click()}
-              className="rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              {track ? t("music.replace") : t("music.upload")}
-            </button>
-            <span className="min-w-0 flex-1 truncate text-sm">
-              {track ? (
-                track.name
-              ) : (
-                <span className="text-muted-foreground">{t("music.noFile")}</span>
-              )}
-              {track?.seconds ? (
-                <span className="ml-2 text-muted-foreground">
-                  {t("music.detected", { s: String(Math.round(track.seconds)) })}
-                </span>
-              ) : null}
-            </span>
-            {pct !== null && (
-              <div className="w-full">
-                <Progress value={pct} />
-                <span className="text-xs text-muted-foreground">
-                  {t("music.uploading", { pct: String(pct) })}
-                </span>
-              </div>
-            )}
+
+      {/* Library */}
+      <div className="mb-6" aria-label={t("music.library")} role="region">
+        <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">{t("music.library")}</h3>
+            <p className="text-xs text-muted-foreground">{t("music.libraryHelp")}</p>
           </div>
-          {uploadErr && (
-            <p className="mt-1 text-sm text-destructive">{t(`music.err_${uploadErr}` as never)}</p>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".mp3,audio/mpeg"
+            className="hidden"
+            data-testid="music-file"
+            onChange={(e) => e.target.files?.[0] && void onFile(e.target.files[0])}
+          />
+          <button
+            type="button"
+            disabled={off || pct !== null}
+            onClick={() => fileRef.current?.click()}
+            className="shrink-0 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+          >
+            {t("music.upload")}
+          </button>
+        </div>
+        {pct !== null && (
+          <div className="mb-2">
+            <Progress value={pct} />
+            <span className="text-xs text-muted-foreground">
+              {t("music.uploading", { pct: String(pct) })}
+            </span>
+          </div>
+        )}
+        {uploadErr && (
+          <p className="mb-2 text-sm text-destructive">{t(`music.err_${uploadErr}` as never)}</p>
+        )}
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {ok && ok.tracks.length === 0 && (
+            <li className="p-3 text-sm text-muted-foreground">{t("music.noTracks")}</li>
           )}
-          {err("trackPath")}
-        </div>
-        <div className="flex flex-wrap gap-2 md:col-span-2">
+          {ok?.tracks.map((tr) => (
+            <li
+              key={tr.id}
+              data-testid="music-track"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3 sm:flex"
+            >
+              <div className="min-w-0 sm:flex-1">
+                <p className="truncate font-medium">{tr.fileName}</p>
+                <p className="text-xs text-muted-foreground">
+                  {tr.durationSeconds
+                    ? t("music.seconds", { s: String(Math.round(tr.durationSeconds)) })
+                    : t("music.unknownLength")}
+                  {tr.inUse > 0 && <> · {t("music.inUse", { n: String(tr.inUse) })}</>}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() =>
+                    void togglePreview(`t:${tr.id}`, tr.id, Math.ceil(tr.durationSeconds ?? 3600))
+                  }
+                >
+                  {playing === `t:${tr.id}` ? t("music.stop") : t("music.listen")}
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={off || tr.inUse > 0}
+                  title={tr.inUse > 0 ? t("music.trackInUse") : undefined}
+                  onClick={() => void remove("track", tr.id)}
+                >
+                  {t("music.removeTrack")}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {/* Rules */}
+      <div role="region" aria-label={t("music.rules")}>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h3 className="font-semibold">{t("music.rules")}</h3>
           <button
             type="button"
-            disabled={!track || pct !== null}
-            onClick={() => void togglePreview()}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+            className={btn}
+            disabled={off || draft !== null}
+            onClick={() => startEdit(null)}
           >
-            {previewing ? t("music.stop") : t("music.listen")}
-          </button>
-          <button
-            type="button"
-            disabled={off}
-            onClick={() => void onSave()}
-            className="ml-auto rounded-md bg-primary px-5 py-2 font-semibold text-primary-foreground disabled:opacity-60"
-          >
-            {busy ? t("common.saving") : t("music.save")}
+            {t("music.addRule")}
           </button>
         </div>
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {ok && ok.rules.length === 0 && (
+            <li className="p-3 text-sm text-muted-foreground">{t("music.noRules")}</li>
+          )}
+          {ok?.rules.map((r) => (
+            <li
+              key={r.id}
+              data-testid="music-rule"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3 sm:flex"
+            >
+              <div className="min-w-0 text-sm sm:flex-1">
+                <p className="font-medium">
+                  {t("music.tableN", { n: String(r.tableNumber) })} ·{" "}
+                  {t(`music.button${r.button}` as never)} · {t(`music.${r.gesture}` as never)}
+                </p>
+                <p className="truncate text-muted-foreground">
+                  {trackName(r.trackId)} · {t("music.seconds", { s: String(r.durationSeconds) })}{" "}
+                  · {screenName(r.screenId)}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch
+                    checked={r.enabled}
+                    disabled={off}
+                    aria-label={t("music.enabled")}
+                    onCheckedChange={(v) => void saveRule({ ...r, enabled: v }, false)}
+                  />
+                  {r.enabled ? t("music.enabled") : t("music.disabled")}
+                </label>
+                <button type="button" className={btn} disabled={off} onClick={() => startEdit(r)}>
+                  {t("music.editRule")}
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={off}
+                  onClick={() => void remove("rule", r.id)}
+                >
+                  {t("music.removeRule")}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        {draft && ok && (
+          <form
+            className="mt-4 grid gap-4 rounded-md border border-primary/50 p-4 md:grid-cols-2"
+            aria-label={draft.id ? t("music.editRule") : t("music.addRule")}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveRule({ ...draft, durationSeconds: parseSeconds(secondsRaw) }, true);
+            }}
+          >
+            <label className="block text-sm font-medium">
+              {t("music.table")}
+              <select
+                className={input}
+                aria-label={t("music.table")}
+                value={draft.tableNumber ?? ""}
+                onChange={(e) =>
+                  setDraft({ ...draft, tableNumber: e.target.value ? Number(e.target.value) : null })
+                }
+              >
+                <option value="">{t("music.chooseTable")}</option>
+                {ok.tables.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+              {err("tableNumber")}
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm font-medium">
+                {t("music.button")}
+                <select
+                  className={input}
+                  aria-label={t("music.button")}
+                  value={draft.button ?? ""}
+                  title={t("music.buttonHelp")}
+                  onChange={(e) => setDraft({ ...draft, button: Number(e.target.value) })}
+                >
+                  {BUTTONS.map((b) => (
+                    <option key={b} value={b}>
+                      {t(`music.button${b}` as never)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm font-medium">
+                {t("music.gesture")}
+                <select
+                  className={input}
+                  aria-label={t("music.gesture")}
+                  value={draft.gesture ?? ""}
+                  title={t("music.buttonHelp")}
+                  onChange={(e) =>
+                    setDraft({ ...draft, gesture: e.target.value as RuleDraft["gesture"] })
+                  }
+                >
+                  {GESTURES.map((g) => (
+                    <option key={g} value={g}>
+                      {t(`music.${g}` as never)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="col-span-2 text-xs text-muted-foreground">{t("music.buttonHelp")}</p>
+              <div className="col-span-2">{err("button")}</div>
+            </div>
+            <label className="block text-sm font-medium">
+              {t("music.song")}
+              <select
+                className={input}
+                aria-label={t("music.song")}
+                value={draft.trackId ?? ""}
+                onChange={(e) => setDraft({ ...draft, trackId: e.target.value || null })}
+              >
+                <option value="">{t("music.chooseSong")}</option>
+                {ok.tracks.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.fileName}
+                  </option>
+                ))}
+              </select>
+              {err("trackId")}
+            </label>
+            <label className="block text-sm font-medium">
+              {t("music.duration")}
+              <input
+                className={input}
+                inputMode="numeric"
+                aria-label={t("music.duration")}
+                value={secondsRaw}
+                onChange={(e) => setSecondsRaw(e.target.value)}
+              />
+              <span className="mt-1 block text-xs text-muted-foreground">
+                {t("music.durationHelp")}
+              </span>
+              {err("durationSeconds")}
+            </label>
+            <label className="block text-sm font-medium">
+              {t("music.player")}
+              <select
+                className={input}
+                aria-label={t("music.player")}
+                value={draft.screenId ?? ""}
+                onChange={(e) => setDraft({ ...draft, screenId: e.target.value || null })}
+              >
+                <option value="">{t("music.choosePlayer")}</option>
+                {ok.screens.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {screenLabel(s)}
+                  </option>
+                ))}
+              </select>
+              {err("screenId")}
+            </label>
+            <label className="flex items-center gap-2 self-end text-sm font-medium">
+              <Switch
+                checked={draft.enabled}
+                aria-label={t("music.enabled")}
+                onCheckedChange={(v) => setDraft({ ...draft, enabled: v })}
+              />
+              {t("music.enabled")}
+            </label>
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <button
+                type="button"
+                className={btn}
+                disabled={!draft.trackId || !parseSeconds(secondsRaw)}
+                onClick={() =>
+                  draft.trackId &&
+                  void togglePreview("draft", draft.trackId, parseSeconds(secondsRaw) ?? 1)
+                }
+              >
+                {playing === "draft" ? t("music.stop") : t("music.listen")}
+              </button>
+              <button type="button" className={`${btn} ml-auto`} onClick={() => setDraft(null)}>
+                {t("music.cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-md bg-primary px-5 py-2 font-semibold text-primary-foreground disabled:opacity-60"
+              >
+                {busy ? t("common.saving") : t("music.save")}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </section>
   );

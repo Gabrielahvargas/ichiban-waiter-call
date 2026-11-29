@@ -15,12 +15,14 @@ vi.mock("@/integrations/supabase/client.server", () => ({
       calls.push({ fn, args });
       if (fn === "ingest_button_event") {
         const k = (args as { p_idempotency_key: string }).p_idempotency_key;
-        if (!events.has(k)) events.set(k, nowMs);
+        const duplicate = events.has(k);
+        if (!duplicate) events.set(k, nowMs);
         const b = (args as { p_button: number }).p_button;
         return {
           data: {
             result:
               b === 3 ? "call_created" : b === 4 ? "call_attended" : "ignored_unmapped_button",
+            duplicate,
           },
           error: null,
         };
@@ -36,8 +38,12 @@ vi.mock("@/integrations/supabase/client.server", () => ({
     },
   },
 }));
+const lightSyncs: string[] = [];
 vi.mock("@/lib/shared-light.server", () => ({
-  syncSharedLight: async (r: string) => ({ status: "sent", r }),
+  syncSharedLight: async (r: string) => {
+    lightSyncs.push(r);
+    return { status: "sent", r };
+  },
 }));
 
 const { Route } = await import("@/routes/api/public/tuya-events");
@@ -66,6 +72,7 @@ const ev = (button: number, click_type: string, event_id = `evt-${Math.random()}
 beforeEach(() => {
   process.env["TUYA_WEBHOOK_SECRET"] = "s3cret";
   calls.length = 0;
+  lightSyncs.length = 0;
   musicFails = false;
   musicError = null;
   events.clear();
@@ -83,11 +90,17 @@ describe("tuya-events music hook", () => {
 
   it.each([
     [1, "single_click"],
+    [2, "single_click"],
     [2, "double_click"],
     [3, "single_click"],
     [4, "double_click"],
-  ])("button %i %s never asks for music", async (b, c) => {
+  ])("button %i %s asks for music (rules decide in SQL)", async (b, c) => {
     await POST({ request: req(ev(b, c)) });
+    expect(calls.map((x) => x.fn)).toEqual(["ingest_button_event", "music_enqueue_from_event"]);
+  });
+
+  it("long press never asks for music", async () => {
+    await POST({ request: req(ev(1, "long_click")) });
     expect(calls.map((x) => x.fn)).toEqual(["ingest_button_event"]);
   });
 
@@ -143,10 +156,34 @@ describe("tuya-events music hook", () => {
     expect((await r.json()).music).toEqual({ status: "inactive" });
   });
 
-  it("calls and lights never see the music path: red button with music broken still 200", async () => {
-    musicFails = true;
-    const r = await POST({ request: req(ev(3, "single_click")) });
-    expect(r.status).toBe(200);
-    expect((await r.json()).light.status).toBe("sent");
+  it.each([
+    [3, "single_click", "call_created"],
+    [4, "double_click", "call_attended"],
+  ])(
+    "button %i %s with a music rule: enqueue fails -> call/light run once, retry only finishes music",
+    async (b, c, result) => {
+      musicFails = true;
+      const first = await POST({ request: req(ev(b, c, `evt-rg-${b}`)) });
+      expect(first.status).toBe(503);
+      expect((await first.json()).result).toBe(result);
+      expect(lightSyncs).toEqual([result]);
+      expect(orders.size).toBe(0);
+      musicFails = false;
+      nowMs = 1_500;
+      const retry = await POST({ request: req(ev(b, c, `evt-rg-${b}`)) });
+      expect(retry.status).toBe(200);
+      const body = await retry.json();
+      expect(body.music).toEqual({ result: "order_created" });
+      expect(body.light).toEqual({ status: "skipped", detail: "no_state_change" });
+      expect(lightSyncs).toEqual([result]);
+      expect(orders.size).toBe(1);
+      expect(events.size).toBe(1);
+    },
+  );
+
+  it("redelivered red press without music failure never re-syncs lights", async () => {
+    await POST({ request: req(ev(3, "single_click", "evt-dup-3")) });
+    await POST({ request: req(ev(3, "single_click", "evt-dup-3")) });
+    expect(lightSyncs).toEqual(["call_created"]);
   });
 });

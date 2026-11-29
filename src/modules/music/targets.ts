@@ -7,15 +7,18 @@ export const TARGET_KINDS = ["screen_local"] as const;
 export type MusicTargetKind = (typeof TARGET_KINDS)[number];
 export type MusicTarget = { kind: "screen_local"; screenId: string };
 
-export const TRIGGERS = ["chef_button_double_click"] as const;
-export type MusicTrigger = (typeof TRIGGERS)[number];
+/** Physical buttons 1-4 and the two raw gestures a rule can listen to. */
+export const BUTTONS = [1, 2, 3, 4] as const;
+export const GESTURES = ["single_click", "double_click"] as const;
+export type MusicButton = (typeof BUTTONS)[number];
+export type MusicGesture = (typeof GESTURES)[number];
 
-/** Physical event that fires a trigger (mirrors music_enqueue_from_event in SQL). */
-export function triggerFor(button: number, clickType: string): MusicTrigger | null {
+/** Exact raw gesture (mirrors music_enqueue_from_event in SQL); long press never triggers. */
+export function normalizeGesture(clickType: string): MusicGesture | null {
   const c = clickType.toLowerCase();
-  return button === 1 && (c === "double_click" || c === "double")
-    ? "chef_button_double_click"
-    : null;
+  if (c === "single_click" || c === "single") return "single_click";
+  if (c === "double_click" || c === "double") return "double_click";
+  return null;
 }
 
 /** Seconds a claimed order has to start playing, independent of track length. */

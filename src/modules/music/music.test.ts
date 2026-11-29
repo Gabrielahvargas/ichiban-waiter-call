@@ -7,8 +7,10 @@ import {
   musicRuleSchema,
   newTrackPath,
   parseSeconds,
+  slotTaken,
 } from "./validation";
-import { triggerFor } from "./targets";
+import { normalizeGesture } from "./targets";
+import { readFileSync, existsSync } from "fs";
 
 class FakeAudio implements AudioLike {
   src = "";
@@ -167,14 +169,14 @@ describe("per-screen lease across tabs", () => {
 
 describe("rule validation", () => {
   const base = {
+    id: null,
     enabled: false,
-    trigger: "chef_button_double_click" as const,
     tableNumber: 300,
+    button: 1,
+    gesture: "double_click" as const,
+    trackId: null,
     durationSeconds: 20,
     screenId: null,
-    trackPath: null,
-    trackName: null,
-    trackDurationSeconds: null,
   };
   it("disabled incomplete rule can be saved", () =>
     expect(musicRuleSchema.safeParse(base).success).toBe(true));
@@ -193,11 +195,30 @@ describe("rule validation", () => {
     expect(parseSeconds("-3")).toBeNull();
     expect(musicRuleSchema.safeParse({ ...base, durationSeconds: 0 }).success).toBe(false);
   });
-  it("only the chef double click trigger exists", () => {
-    expect(triggerFor(1, "double_click")).toBe("chef_button_double_click");
-    expect(triggerFor(1, "single_click")).toBeNull();
-    expect(triggerFor(2, "double_click")).toBeNull();
-    expect(musicRuleSchema.safeParse({ ...base, trigger: "x" }).success).toBe(false);
+  it("exact raw gestures: simple and double only, buttons 1-4", () => {
+    expect(normalizeGesture("double_click")).toBe("double_click");
+    expect(normalizeGesture("single")).toBe("single_click");
+    expect(normalizeGesture("long_click")).toBeNull();
+    expect(musicRuleSchema.safeParse({ ...base, gesture: "long_click" }).success).toBe(false);
+    expect(musicRuleSchema.safeParse({ ...base, button: 5 }).success).toBe(false);
+    expect(musicRuleSchema.safeParse({ ...base, button: 4, gesture: "single_click" }).success).toBe(true);
+  });
+  it("one rule per table + button + gesture; same song may repeat", () => {
+    const rules = [
+      { id: "a", tableNumber: 300, button: 1, gesture: "double_click" },
+      { id: "b", tableNumber: 300, button: 2, gesture: "single_click" },
+    ];
+    expect(slotTaken(rules, { id: null, tableNumber: 300, button: 1, gesture: "double_click" })).toBe(true);
+    expect(slotTaken(rules, { id: "a", tableNumber: 300, button: 1, gesture: "double_click" })).toBe(false);
+    expect(slotTaken(rules, { id: null, tableNumber: 300, button: 1, gesture: "single_click" })).toBe(false);
+    expect(slotTaken(rules, { id: null, tableNumber: 500, button: 1, gesture: "double_click" })).toBe(false);
+  });
+  it.skipIf(!existsSync("/tmp/music-fixtures/song-a.mp3"))("real ffmpeg MP3 files pass the server check", () => {
+    for (const f of ["song-a.mp3", "song-b.mp3"]) {
+      const b = new Uint8Array(readFileSync(`/tmp/music-fixtures/${f}`));
+      expect(looksLikeMp3(b)).toBe(true);
+      expect(checkUploadMeta(f, b.length)).toBe("ok");
+    }
   });
   it("mp3 checks", () => {
     expect(looksLikeMp3(new Uint8Array([0x49, 0x44, 0x33, 4]))).toBe(true);
@@ -205,6 +226,6 @@ describe("rule validation", () => {
     expect(looksLikeMp3(new Uint8Array([0x52, 0x49, 0x46, 0x46]))).toBe(false);
     expect(checkUploadMeta("a.mp3", 16 * 1024 * 1024)).toBe("too_big");
     expect(checkUploadMeta("a.wav", 100)).toBe("not_mp3");
-    expect(newTrackPath("Show Hibachi!.mp3", 1, "ab")).toBe("rules/1-ab/Show-Hibachi-.mp3");
+    expect(newTrackPath("Show Hibachi!.mp3", 1, "ab")).toBe("tracks/1-ab/Show-Hibachi-.mp3");
   });
 });

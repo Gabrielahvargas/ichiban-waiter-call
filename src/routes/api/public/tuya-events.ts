@@ -90,7 +90,10 @@ export const Route = createFileRoute("/api/public/tuya-events")({
         // Apply the shared waiter-area bulb state from the resulting call state.
         const result = (data as { result?: string } | null)?.result;
         let light: unknown = { status: "skipped", detail: "no_state_change" };
-        if (result === "call_created" || result === "call_attended") {
+        // A redelivered event (same event_id) returns duplicate:true; its call and light
+        // side effects already ran on the first delivery, so they are not repeated.
+        const duplicate = (data as { duplicate?: boolean } | null)?.duplicate === true;
+        if (!duplicate && (result === "call_created" || result === "call_attended")) {
           try {
             const { syncSharedLight } = await import("@/lib/shared-light.server");
             light = await syncSharedLight(result);
@@ -99,12 +102,14 @@ export const Route = createFileRoute("/api/public/tuya-events")({
           }
         }
 
-        // Show music ("Música por función"): button 1 double click only. The event is
-        // already persisted (deduped by event_id); if enqueueing fails for a retryable
-        // reason we answer 503 so the bridge redelivers and the retry finishes the
-        // enqueue. Missing feature schema means the pilot is inactive (200).
+        // Show music ("Música por función"): any button 1-4, single or double tap, matched
+        // in SQL against the table's rules. The event is already persisted (deduped by
+        // event_id) and is the outbox; if enqueueing fails for a retryable reason we
+        // answer 503 so the bridge redelivers. The retry finds the event as a duplicate,
+        // skips call/light work above and only finishes the music enqueue (idempotent).
+        // Missing feature schema means the pilot is inactive (200).
         let music: unknown = { status: "skipped" };
-        if (parsed.button === 1 && parsed.click_type === "double_click") {
+        if (parsed.click_type !== "long_click") {
           let failure: string | null = null;
           try {
             const r = await supabaseAdmin.rpc(

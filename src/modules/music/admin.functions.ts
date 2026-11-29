@@ -2,11 +2,18 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { checkUploadMeta, looksLikeMp3, musicRuleSchema, newTrackPath } from "./validation";
+import type { MusicAdminState } from "./admin-api";
+import {
+  checkUploadMeta,
+  looksLikeMp3,
+  musicRuleSchema,
+  newTrackPath,
+  TRACK_PATH_RE,
+} from "./validation";
 
 /**
- * Admin-only management of the "Música por función" pilot. Tables are added by
- * a pending migration; until it is applied these return `available: false`.
+ * Admin-only management of "Música por función" (song library + rules). Tables
+ * come from pending migrations; until applied these return `available: false`.
  * Generated DB types do not include them yet, hence the loose client typing.
  */
 const BUCKET = "show-music";
@@ -22,19 +29,25 @@ async function requireAdmin(context: { supabase: any; userId: string }) {
 
 export const getMusicAdmin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ context }): Promise<MusicAdminState> => {
     await requireAdmin(context);
     const db = context.supabase as any;
-    const rule = await db
-      .from("music_rules")
-      .select(
-        "id, enabled, trigger, table_number, track_path, track_name, track_duration_seconds, duration_seconds, target_screen_id",
-      )
-      .eq("environment", ENV)
-      .eq("trigger", "chef_button_double_click")
-      .order("updated_at", { ascending: false })
-      .limit(1);
-    if (rule.error) return { available: false as const, reason: rule.error.message };
+    const [tracks, rules] = await Promise.all([
+      db
+        .from("music_tracks")
+        .select("id, file_name, duration_seconds")
+        .eq("environment", ENV)
+        .order("created_at"),
+      db
+        .from("music_rules")
+        .select("id, enabled, table_number, button, gesture, track_id, duration_seconds, target_screen_id")
+        .eq("environment", ENV)
+        .order("table_number")
+        .order("button")
+        .order("gesture"),
+    ]);
+    if (tracks.error || rules.error)
+      return { available: false, reason: (tracks.error ?? rules.error).message };
     const [tables, screens, status] = await Promise.all([
       db.from("dining_tables").select("table_number").order("table_number"),
       db
@@ -42,32 +55,38 @@ export const getMusicAdmin = createServerFn({ method: "POST" })
         .select("id, name, last_seen_at, paired_at")
         .eq("environment", ENV)
         .order("name"),
-      db.from("music_screen_status").select("screen_id, audio_state, updated_at"),
+      db.from("music_screen_status").select("screen_id, audio_state"),
     ]);
-    const st = new Map<string, { audio_state: string; updated_at: string }>(
-      ((status.data ?? []) as any[]).map((s) => [s.screen_id, s]),
+    const st = new Map<string, string>(
+      ((status.data ?? []) as any[]).map((s) => [s.screen_id, s.audio_state]),
     );
+    const ruleRows = (rules.data ?? []) as any[];
     return {
-      available: true as const,
-      rule: (rule.data?.[0] ?? null) as null | {
-        id: string;
-        enabled: boolean;
-        table_number: number;
-        track_path: string | null;
-        track_name: string | null;
-        track_duration_seconds: number | null;
-        duration_seconds: number;
-        target_screen_id: string | null;
-      },
+      available: true,
+      tracks: ((tracks.data ?? []) as any[]).map((t) => ({
+        id: t.id,
+        fileName: t.file_name,
+        durationSeconds: t.duration_seconds === null ? null : Number(t.duration_seconds),
+        inUse: ruleRows.filter((r) => r.track_id === t.id).length,
+      })),
+      rules: ruleRows.map((r) => ({
+        id: r.id,
+        enabled: r.enabled,
+        tableNumber: r.table_number,
+        button: r.button,
+        gesture: r.gesture,
+        trackId: r.track_id,
+        durationSeconds: r.duration_seconds,
+        screenId: r.target_screen_id,
+      })),
       tables: ((tables.data ?? []) as { table_number: number }[]).map((t) => t.table_number),
       screens: ((screens.data ?? []) as any[])
         .filter((s) => s.paired_at)
         .map((s) => ({
-          id: s.id as string,
-          name: s.name as string,
-          lastSeenAt: (s.last_seen_at as string | null) ?? null,
-          audioState: st.get(s.id)?.audio_state ?? null,
-          audioUpdatedAt: st.get(s.id)?.updated_at ?? null,
+          id: s.id,
+          name: s.name,
+          lastSeenAt: s.last_seen_at ?? null,
+          audioState: st.get(s.id) ?? null,
         })),
     };
   });
@@ -88,10 +107,16 @@ export const createMusicUpload = createServerFn({ method: "POST" })
     return { ok: true as const, path, uploadUrl: signed.signedUrl };
   });
 
-/** Server-side check of the uploaded bytes. Invalid files are deleted; the saved rule is untouched. */
+/** Checks the uploaded bytes server-side, then adds the song to the library. Invalid files are deleted. */
 export const finalizeMusicUpload = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ path: z.string().regex(/^rules\/[\w-]+\/[\w-]+\.mp3$/) }))
+  .inputValidator(
+    z.object({
+      path: z.string().regex(TRACK_PATH_RE),
+      fileName: z.string().min(1).max(200),
+      durationSeconds: z.number().positive().max(36000).nullable(),
+    }),
+  )
   .handler(async ({ data, context }) => {
     await requireAdmin(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -104,9 +129,26 @@ export const finalizeMusicUpload = createServerFn({ method: "POST" })
       await store.remove([data.path]);
       return { ok: false as const, error: meta !== "ok" ? meta : "not_mp3" };
     }
-    return { ok: true as const };
+    const ins = await (context.supabase as any)
+      .from("music_tracks")
+      .insert({
+        environment: ENV,
+        storage_path: data.path,
+        file_name: data.fileName,
+        duration_seconds: data.durationSeconds ? Math.round(data.durationSeconds * 10) / 10 : null,
+        size_bytes: bytes.length,
+        created_by: context.userId,
+      })
+      .select("id")
+      .single();
+    if (ins.error) {
+      await store.remove([data.path]);
+      return { ok: false as const, error: "save_failed" };
+    }
+    return { ok: true as const, id: ins.data.id as string };
   });
 
+/** Adds or edits ONE rule; other rules and songs are never touched. */
 export const saveMusicRule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(musicRuleSchema)
@@ -120,51 +162,73 @@ export const saveMusicRule = createServerFn({ method: "POST" })
       .maybeSingle();
     if (!table.data) return { ok: false as const, error: "table_required" };
     if (data.screenId) {
-      const sc = await db
-        .from("display_screens")
-        .select("id, name")
-        .eq("id", data.screenId)
-        .maybeSingle();
+      const sc = await db.from("display_screens").select("id").eq("id", data.screenId).maybeSingle();
       if (!sc.data) return { ok: false as const, error: "screen_required" };
+    }
+    if (data.trackId) {
+      const tr = await db.from("music_tracks").select("id").eq("id", data.trackId).maybeSingle();
+      if (!tr.data) return { ok: false as const, error: "track_required" };
     }
     const row = {
       environment: ENV,
-      trigger: data.trigger,
       enabled: data.enabled,
       table_number: data.tableNumber,
-      track_path: data.trackPath,
-      track_name: data.trackName,
-      track_duration_seconds: data.trackDurationSeconds,
+      button: data.button,
+      gesture: data.gesture,
+      track_id: data.trackId,
       duration_seconds: data.durationSeconds,
       target_kind: "screen_local",
       target_screen_id: data.screenId,
       updated_by: context.userId,
     };
-    // Pilot: one rule per environment+trigger; other tables are switched off first.
-    const existing = await db
-      .from("music_rules")
-      .select("id")
-      .eq("environment", ENV)
-      .eq("trigger", data.trigger);
-    if (existing.error) return { ok: false as const, error: "unavailable" };
-    const ids = ((existing.data ?? []) as { id: string }[]).map((r) => r.id);
-    const keep = ids[0];
-    const others = ids.slice(1);
-    if (others.length) await db.from("music_rules").update({ enabled: false }).in("id", others);
-    const res = keep
-      ? await db.from("music_rules").update(row).eq("id", keep).select("id").single()
+    const res = data.id
+      ? await db.from("music_rules").update(row).eq("id", data.id).select("id").single()
       : await db.from("music_rules").insert(row).select("id").single();
-    if (res.error) return { ok: false as const, error: "save_failed" };
-    // Old track files are kept: past orders keep a snapshot path to them.
+    if (res.error)
+      return { ok: false as const, error: res.error.code === "23505" ? "slot_taken" : "save_failed" };
     return { ok: true as const, id: res.data.id as string };
+  });
+
+export const deleteMusicRule = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context);
+    const r = await (context.supabase as any).from("music_rules").delete().eq("id", data.id);
+    return r.error ? { ok: false as const, error: "save_failed" } : { ok: true as const };
+  });
+
+/** Songs used by any rule cannot be removed; the file stays for past order snapshots otherwise. */
+export const deleteMusicTrack = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    await requireAdmin(context);
+    const db = context.supabase as any;
+    const used = await db
+      .from("music_rules")
+      .select("id", { count: "exact", head: true })
+      .eq("track_id", data.id);
+    if ((used.count ?? 0) > 0) return { ok: false as const, error: "track_in_use" };
+    const r = await db.from("music_tracks").delete().eq("id", data.id);
+    if (r.error) return { ok: false as const, error: r.error.code === "23503" ? "track_in_use" : "save_failed" };
+    return { ok: true as const };
   });
 
 export const getMusicPreviewUrl = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ path: z.string().regex(/^rules\/[\w-]+\/[\w-]+\.mp3$/) }))
+  .inputValidator(z.object({ trackId: z.string().uuid() }))
   .handler(async ({ data, context }) => {
     await requireAdmin(context);
+    const t = await (context.supabase as any)
+      .from("music_tracks")
+      .select("storage_path")
+      .eq("id", data.trackId)
+      .maybeSingle();
+    if (!t.data) return { url: null };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: s } = await supabaseAdmin.storage.from(BUCKET).createSignedUrl(data.path, 600);
+    const { data: s } = await supabaseAdmin.storage
+      .from(BUCKET)
+      .createSignedUrl(t.data.storage_path as string, 600);
     return { url: s?.signedUrl ?? null };
   });
