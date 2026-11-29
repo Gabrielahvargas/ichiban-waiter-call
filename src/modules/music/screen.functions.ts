@@ -79,6 +79,7 @@ export const musicClaim = createServerFn({ method: "POST" })
         expiresAt: o.expires_at,
         serverNow: Date.now(),
         processingMs: Date.now() - receivedAt,
+        trackPath: o.track_path,
         url: s?.signedUrl ?? null,
       },
     };
@@ -101,4 +102,33 @@ export const musicReport = createServerFn({ method: "POST" })
       p_detail: data.detail,
     });
     return { ok: Boolean(r?.["ok"]) };
+  });
+
+/**
+ * Tracks of the enabled rules that play on this screen, with short-lived
+ * signed links, so the screen can download them once and play locally.
+ */
+export const musicScreenTracks = createServerFn({ method: "POST" })
+  .inputValidator(auth)
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: ok } = await supabaseAdmin.rpc("music_screen_ok" as never, {
+      p_screen_id: data.screenId,
+      p_device_token: data.token,
+    } as never);
+    if (!ok) return { tracks: [] as { path: string; name: string; url: string }[] };
+    const { data: rules } = await supabaseAdmin
+      .from("music_rules" as never)
+      .select("track_path, track_name")
+      .eq("target_screen_id", data.screenId)
+      .eq("enabled", true);
+    const seen = new Map<string, string>();
+    for (const r of (rules ?? []) as { track_path: string | null; track_name: string | null }[])
+      if (r.track_path && !seen.has(r.track_path)) seen.set(r.track_path, r.track_name ?? "MP3");
+    const tracks: { path: string; name: string; url: string }[] = [];
+    for (const [path, name] of seen) {
+      const { data: s } = await supabaseAdmin.storage.from("show-music").createSignedUrl(path, 300);
+      if (s?.signedUrl) tracks.push({ path, name, url: s.signedUrl });
+    }
+    return { tracks };
   });

@@ -6,8 +6,17 @@ import { Button } from "@/components/ui/button";
 import { ShowEngine } from "@/modules/music/engine";
 import { showTiming } from "@/modules/music/timing";
 import { leaseKey, release, tryAcquire } from "@/modules/music/lease";
-import { musicClaim, musicHeartbeat, musicReport } from "@/modules/music/screen.functions";
+import {
+  musicClaim,
+  musicHeartbeat,
+  musicReport,
+  musicScreenTracks,
+} from "@/modules/music/screen.functions";
+import { hasTrack, localTrackUrl, pruneTracks, saveTrack } from "@/modules/music/local-cache";
+import { startKeepAwake, stopKeepAwake } from "@/modules/music/keep-awake";
 
+type DownloadState = "none" | "missing" | "downloading" | "ready" | "error";
+const KEEP_AWAKE_KEY = "show-keep-awake";
 type AudioState = "locked" | "ready" | "waiting" | "playing" | "blocked" | "error";
 const POLL_MS = 1500;
 const HEARTBEAT_MS = 15000;
@@ -48,6 +57,9 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
   const [now, setNow] = useState<{ track: string; table: number } | null>(null);
   const engine = useRef<ShowEngine | null>(null);
   const owner = useRef("");
+  const [dl, setDl] = useState<DownloadState>("none");
+  const [dlProgress, setDlProgress] = useState("");
+  const [awake, setAwake] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -85,6 +97,36 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screenId, token, state, now?.track]);
 
+  // Which songs this screen needs, and whether they are already on the device.
+  const checkTracks = async () => {
+    const { tracks } = await musicScreenTracks({ data: auth });
+    if (!tracks.length) return { tracks, missing: 0 };
+    let missing = 0;
+    for (const tr of tracks) if (!(await hasTrack(tr.path))) missing++;
+    return { tracks, missing };
+  };
+  useEffect(() => {
+    if (!designated) return;
+    let alive = true;
+    const run = () =>
+      checkTracks()
+        .then(({ tracks, missing }) => {
+          if (!alive) return;
+          setDl((d) =>
+            d === "downloading" ? d : !tracks.length ? "none" : missing ? "missing" : "ready",
+          );
+        })
+        .catch(() => undefined);
+    void run();
+    const id = setInterval(run, 60000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      stopKeepAwake();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [designated, screenId, token]);
+
   // Short polling for this screen's own orders (atomic claim on the server).
   useEffect(() => {
     if (!designated) return;
@@ -111,7 +153,9 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
         const key = leaseKey(screenId);
         if (timing.startWindowMs <= 0)
           return void report("expired", "claimed_after_window");
-        if (!order.url) return void report("error", "no_signed_url");
+        const local = order.trackPath ? await localTrackUrl(order.trackPath) : null;
+        const url = local ?? order.url;
+        if (!url) return void report("error", "no_signed_url");
         if (
           eng.state !== "idle" ||
           !tryAcquire(localStorage, key, owner.current, Date.now(), (order.seconds + 5) * 1000 + timing.delayMs)
@@ -123,7 +167,7 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
         setNow({ track: order.trackName ?? "MP3", table: order.tableNumber });
         setState("waiting");
         const r = await eng.play({
-          url: order.url,
+          url,
           seconds: order.seconds,
           ...timing,
           onEnd: (reason, played) => {
@@ -170,6 +214,37 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     if (engine.current?.state !== "idle") return;
     const ok = await engine.current?.unlock();
     setState(ok ? "ready" : "blocked");
+    if (ok && localStorage.getItem(KEEP_AWAKE_KEY) === "1") setAwake(await startKeepAwake());
+  }
+  async function download() {
+    setDl("downloading");
+    try {
+      const { tracks } = await musicScreenTracks({ data: auth });
+      let i = 0;
+      for (const tr of tracks) {
+        setDlProgress(`${++i}/${tracks.length}`);
+        const res = await fetch(tr.url);
+        if (!res.ok) throw new Error("download");
+        await saveTrack(tr.path, await res.blob());
+      }
+      await pruneTracks(tracks.map((x) => x.path));
+      setDl(tracks.length ? "ready" : "none");
+    } catch {
+      setDl("error");
+    } finally {
+      setDlProgress("");
+    }
+  }
+  async function toggleAwake() {
+    if (awake) {
+      stopKeepAwake();
+      setAwake(false);
+      localStorage.setItem(KEEP_AWAKE_KEY, "0");
+    } else {
+      const ok = await startKeepAwake();
+      setAwake(ok);
+      localStorage.setItem(KEEP_AWAKE_KEY, ok ? "1" : "0");
+    }
   }
   async function test() {
     const eng = engine.current;
@@ -215,6 +290,32 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
           className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
         >
           {t("music.test")}
+        </Button>
+      )}
+      {dl !== "none" && (
+        <Button
+          type="button"
+          onClick={() => void download()}
+          disabled={dl === "downloading"}
+          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
+        >
+          {dl === "downloading"
+            ? `${t("music.dl_downloading")} ${dlProgress}`
+            : dl === "ready"
+              ? t("music.dl_ready")
+              : dl === "error"
+                ? t("music.dl_error")
+                : t("music.dl_download")}
+        </Button>
+      )}
+      {state !== "locked" && (
+        <Button
+          type="button"
+          onClick={() => void toggleAwake()}
+          aria-pressed={awake}
+          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
+        >
+          {awake ? t("music.awake_on") : t("music.awake_off")}
         </Button>
       )}
     </div>
