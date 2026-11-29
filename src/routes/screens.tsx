@@ -20,6 +20,8 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/screens")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Display screens — Ichiban Waiter Calls" },
       { name: "description", content: "Pair and manage the TV and touch displays that show waiter calls." },
       { property: "og:title", content: "Display screens — Ichiban Waiter Calls" },

@@ -47,6 +47,7 @@ export const musicHeartbeat = createServerFn({ method: "POST" })
 export const musicClaim = createServerFn({ method: "POST" })
   .inputValidator(auth)
   .handler(async ({ data }) => {
+    const receivedAt = Date.now();
     const r = await rpc("music_claim_order", {
       p_screen_id: data.screenId,
       p_device_token: data.token,
@@ -76,6 +77,8 @@ export const musicClaim = createServerFn({ method: "POST" })
         seconds: o.duration_seconds,
         buttonEventId: o.button_event_id,
         expiresAt: o.expires_at,
+        serverNow: Date.now(),
+        processingMs: Date.now() - receivedAt,
         url: s?.signedUrl ?? null,
       },
     };

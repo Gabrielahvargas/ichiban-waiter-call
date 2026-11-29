@@ -19,6 +19,8 @@ import type { LightingCommand } from "@/modules/shared/types";
 export const Route = createFileRoute("/integration")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Integration status — Ichiban Waiter Calls" },
       {
         name: "description",

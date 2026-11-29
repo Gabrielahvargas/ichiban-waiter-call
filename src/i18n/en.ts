@@ -518,6 +518,7 @@ export const en = {
     s_locked: "Tap to activate",
     s_ready: "Ready",
     s_playing: "Playing",
+    s_waiting: "Waiting to start",
     s_blocked: "Blocked",
     s_error: "Error",
     playingInfo: "{track} · table {table}",

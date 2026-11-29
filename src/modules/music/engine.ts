@@ -18,7 +18,7 @@ export interface AudioLike {
 }
 
 export type EndReason = "limit" | "ended" | "error" | "stopped" | "paused";
-export type StartResult = "started" | "busy" | "blocked" | "error";
+export type StartResult = "started" | "busy" | "blocked" | "error" | "expired";
 export type EngineState = "idle" | "preparing" | "playing";
 
 export function effectiveLimitSeconds(
@@ -33,6 +33,8 @@ export interface PlayRequest {
   url: string;
   seconds: number;
   volume?: number;
+  delayMs?: number;
+  startWindowMs?: number;
   onEnd?: (reason: EndReason, playedSeconds: number) => void;
 }
 
@@ -70,6 +72,7 @@ export class ShowEngine {
   async play(req: PlayRequest): Promise<StartResult> {
     if (this.state !== "idle") return "busy";
     this.state = "preparing";
+    const requestedAt = performance.now();
     const a = this.element();
     this.onEnd = req.onEnd;
     let limit = req.seconds;
@@ -96,7 +99,10 @@ export class ShowEngine {
     a.addEventListener("error", onErrorEv);
     a.addEventListener("pause", onPauseEv);
     const iv = this.timers.set(check, 200);
+    let cancelWait: (() => void) | undefined;
     this.cleanup = () => {
+      ended = true;
+      cancelWait?.();
       this.timers.clear(iv);
       a.removeEventListener("timeupdate", check);
       a.removeEventListener("ended", onEndedEv);
@@ -107,6 +113,22 @@ export class ShowEngine {
       a.src = req.url;
       a.volume = Math.max(0, Math.min(1, req.volume ?? 1));
       a.currentTime = 0;
+      if ((req.delayMs ?? 0) > 0) {
+        // Download/decode while waiting, but do not consume musical time in silence.
+        a.load();
+        const ready = await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => {
+            cancelWait = undefined;
+            resolve(true);
+          }, Math.max(0, (req.delayMs ?? 0) - (performance.now() - requestedAt)));
+          cancelWait = () => { clearTimeout(timer); resolve(false); };
+        });
+        if (!ready || ended) return "error";
+      }
+      if (req.startWindowMs !== undefined && performance.now() - requestedAt >= req.startWindowMs) {
+        this.teardown();
+        return "expired";
+      }
       await a.play();
       if (ended) return "error";
       this.state = "playing";

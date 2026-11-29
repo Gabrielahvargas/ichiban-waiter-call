@@ -12,6 +12,8 @@ import { TABLE_NUMBERS, type AppEnvironment, type Shift } from "@/modules/shared
 export const Route = createFileRoute("/stats")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Statistics — Ichiban Waiter Calls" },
       {
         name: "description",

@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/history")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Call history — Ichiban Waiter Calls" },
       { name: "description", content: "Every waiter call with its time, response time and table." },
       { property: "og:title", content: "Call history — Ichiban Waiter Calls" },

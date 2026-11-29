@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { ShowEngine } from "@/modules/music/engine";
+import { showTiming } from "@/modules/music/timing";
 import { leaseKey, release, tryAcquire } from "@/modules/music/lease";
 import { musicClaim, musicHeartbeat, musicReport } from "@/modules/music/screen.functions";
 
-type AudioState = "locked" | "ready" | "playing" | "blocked" | "error";
+type AudioState = "locked" | "ready" | "waiting" | "playing" | "blocked" | "error";
 const POLL_MS = 1500;
 const HEARTBEAT_MS = 15000;
 
@@ -67,7 +69,7 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
       musicHeartbeat({
         data: {
           ...auth,
-          audioState: stateRef.current,
+          audioState: stateRef.current === "waiting" ? "ready" : stateRef.current,
           trackName: now?.track ?? null,
           tableNumber: now?.table ?? null,
         },
@@ -92,8 +94,11 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
       if (running || stop) return;
       running = true;
       try {
+        const requestedAt = performance.now();
         const { order } = await musicClaim({ data: auth });
-        if (!order) return;
+        if (!order || stop) return;
+        const timing = showTiming(order.expiresAt, order.serverNow,
+          Math.max(0, performance.now() - requestedAt - order.processingMs));
         const report = (
           event: "started" | "finished" | "busy" | "blocked" | "error" | "expired",
           detail: string | null,
@@ -101,22 +106,26 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
           musicReport({ data: { ...auth, orderId: order.id, event, detail } }).catch(
             () => undefined,
           );
-        const eng = engine.current!;
+        const eng = engine.current;
+        if (!eng) return;
         const key = leaseKey(screenId);
-        if (Date.now() > new Date(order.expiresAt).getTime())
+        if (timing.startWindowMs <= 0)
           return void report("expired", "claimed_after_window");
         if (!order.url) return void report("error", "no_signed_url");
         if (
           eng.state !== "idle" ||
-          !tryAcquire(localStorage, key, owner.current, Date.now(), (order.seconds + 5) * 1000)
+          !tryAcquire(localStorage, key, owner.current, Date.now(), (order.seconds + 5) * 1000 + timing.delayMs)
         )
           return void report(
             "busy",
             eng.state !== "idle" ? `engine_${eng.state}` : "other_tab_playing",
           );
+        setNow({ track: order.trackName ?? "MP3", table: order.tableNumber });
+        setState("waiting");
         const r = await eng.play({
           url: order.url,
           seconds: order.seconds,
+          ...timing,
           onEnd: (reason, played) => {
             release(localStorage, key, owner.current);
             setNow(null);
@@ -127,12 +136,15 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
             );
           },
         });
+        if (stop) return;
         if (r === "started") {
           setState("playing");
           setNow({ track: order.trackName ?? "MP3", table: order.tableNumber });
           void report("started", null);
         } else {
           release(localStorage, key, owner.current);
+          setNow(null);
+          if (r === "expired") setState("ready");
           if (r === "blocked") setState("blocked");
           if (r === "error") setState("error");
           void report(r === "busy" ? "busy" : r, null);
@@ -147,6 +159,7 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     return () => {
       stop = true;
       clearInterval(id);
+      engine.current?.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designated, screenId, token]);
@@ -154,12 +167,13 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
   if (!designated) return null;
 
   async function activate() {
+    if (engine.current?.state !== "idle") return;
     const ok = await engine.current?.unlock();
     setState(ok ? "ready" : "blocked");
   }
   async function test() {
-    const eng = engine.current!;
-    if (eng.state !== "idle") return;
+    const eng = engine.current;
+    if (!eng || eng.state !== "idle") return;
     const url = beepUrl();
     const r = await eng.play({ url, seconds: 1, onEnd: () => URL.revokeObjectURL(url) });
     setState(r === "started" ? "ready" : r === "blocked" ? "blocked" : "error");
@@ -186,22 +200,22 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
         </span>
       )}
       {(state === "locked" || state === "blocked") && (
-        <button
+        <Button
           type="button"
           onClick={() => void activate()}
           className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
         >
           {t("music.activate")}
-        </button>
+        </Button>
       )}
-      {state !== "locked" && state !== "playing" && (
-        <button
+      {state !== "locked" && state !== "playing" && state !== "waiting" && (
+        <Button
           type="button"
           onClick={() => void test()}
           className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
         >
           {t("music.test")}
-        </button>
+        </Button>
       )}
     </div>
   );

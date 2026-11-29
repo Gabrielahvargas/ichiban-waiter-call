@@ -520,6 +520,7 @@ export const es: Dictionary = {
     s_locked: "Toca para activar",
     s_ready: "Listo",
     s_playing: "Reproduciendo",
+    s_waiting: "Esperando inicio",
     s_blocked: "Bloqueado",
     s_error: "Error",
     playingInfo: "{track} · mesa {table}",

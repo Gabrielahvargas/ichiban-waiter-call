@@ -13,6 +13,8 @@ import { TABLE_NUMBERS, type DiningTable } from "@/modules/shared/types";
 export const Route = createFileRoute("/demo")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Demo mode — Ichiban Waiter Calls" },
       {
         name: "description",

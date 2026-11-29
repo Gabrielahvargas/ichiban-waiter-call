@@ -21,6 +21,8 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/waiters")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Waiters — Ichiban Waiter Calls" },
       {
         name: "description",

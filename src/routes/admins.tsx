@@ -12,6 +12,8 @@ import type { Profile } from "@/modules/shared/types";
 export const Route = createFileRoute("/admins")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Administrators — Ichiban Waiter Calls" },
       { name: "description", content: "Individual accounts for the owner and other administrators." },
       { property: "og:title", content: "Administrators — Ichiban Waiter Calls" },

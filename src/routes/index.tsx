@@ -7,6 +7,8 @@ import { Protected } from "@/components/Protected";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Live waiter calls — Ichiban" },
       {
         name: "description",

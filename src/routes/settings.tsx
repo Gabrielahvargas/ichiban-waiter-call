@@ -21,6 +21,8 @@ import {
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Settings — Ichiban Waiter Calls" },
       { name: "description", content: "Display output, call rules, sound alerts, lights and device identifiers." },
       { property: "og:title", content: "Settings — Ichiban Waiter Calls" },

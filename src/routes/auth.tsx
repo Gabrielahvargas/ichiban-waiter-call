@@ -8,6 +8,8 @@ import { useI18n } from "@/i18n";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Sign in — Ichiban Waiter Calls" },
       { name: "description", content: "Sign in to the Ichiban hibachi waiter call system." },
       { property: "og:title", content: "Sign in — Ichiban Waiter Calls" },

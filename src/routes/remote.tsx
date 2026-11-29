@@ -25,6 +25,8 @@ import { TABLE_NUMBERS, type Call, type DiningTable } from "@/modules/shared/typ
 export const Route = createFileRoute("/remote")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { title: "Remote panel — Ichiban Waiter Calls" },
       { name: "description", content: "Call or attend real tables from your phone." },
       { property: "og:title", content: "Remote panel — Ichiban Waiter Calls" },
