@@ -390,6 +390,227 @@ export type Database = {
         }
         Relationships: []
       }
+      music_orders: {
+        Row: {
+          button_event_id: string
+          claimed_at: string | null
+          created_at: string
+          detail: string | null
+          duration_seconds: number
+          environment: Database["public"]["Enums"]["app_env"]
+          expires_at: string
+          finished_at: string | null
+          id: string
+          rule_id: string
+          screen_id: string
+          started_at: string | null
+          status: string
+          table_number: number
+          target_kind: string
+          track_name: string | null
+          track_path: string
+        }
+        Insert: {
+          button_event_id: string
+          claimed_at?: string | null
+          created_at?: string
+          detail?: string | null
+          duration_seconds: number
+          environment: Database["public"]["Enums"]["app_env"]
+          expires_at: string
+          finished_at?: string | null
+          id?: string
+          rule_id: string
+          screen_id: string
+          started_at?: string | null
+          status?: string
+          table_number: number
+          target_kind?: string
+          track_name?: string | null
+          track_path: string
+        }
+        Update: {
+          button_event_id?: string
+          claimed_at?: string | null
+          created_at?: string
+          detail?: string | null
+          duration_seconds?: number
+          environment?: Database["public"]["Enums"]["app_env"]
+          expires_at?: string
+          finished_at?: string | null
+          id?: string
+          rule_id?: string
+          screen_id?: string
+          started_at?: string | null
+          status?: string
+          table_number?: number
+          target_kind?: string
+          track_name?: string | null
+          track_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "music_orders_button_event_id_fkey"
+            columns: ["button_event_id"]
+            isOneToOne: false
+            referencedRelation: "button_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "music_orders_rule_id_fkey"
+            columns: ["rule_id"]
+            isOneToOne: false
+            referencedRelation: "music_rules"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "music_orders_screen_id_fkey"
+            columns: ["screen_id"]
+            isOneToOne: false
+            referencedRelation: "display_screens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      music_playback_log: {
+        Row: {
+          at: string
+          button_event_id: string | null
+          detail: string | null
+          event: string
+          id: string
+          order_id: string | null
+          screen_id: string | null
+          table_number: number | null
+        }
+        Insert: {
+          at?: string
+          button_event_id?: string | null
+          detail?: string | null
+          event: string
+          id?: string
+          order_id?: string | null
+          screen_id?: string | null
+          table_number?: number | null
+        }
+        Update: {
+          at?: string
+          button_event_id?: string | null
+          detail?: string | null
+          event?: string
+          id?: string
+          order_id?: string | null
+          screen_id?: string | null
+          table_number?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "music_playback_log_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "music_orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      music_rules: {
+        Row: {
+          created_at: string
+          duration_seconds: number
+          enabled: boolean
+          environment: Database["public"]["Enums"]["app_env"]
+          id: string
+          table_number: number
+          target_kind: string
+          target_screen_id: string | null
+          track_duration_seconds: number | null
+          track_name: string | null
+          track_path: string | null
+          trigger: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          duration_seconds: number
+          enabled?: boolean
+          environment?: Database["public"]["Enums"]["app_env"]
+          id?: string
+          table_number: number
+          target_kind?: string
+          target_screen_id?: string | null
+          track_duration_seconds?: number | null
+          track_name?: string | null
+          track_path?: string | null
+          trigger?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          duration_seconds?: number
+          enabled?: boolean
+          environment?: Database["public"]["Enums"]["app_env"]
+          id?: string
+          table_number?: number
+          target_kind?: string
+          target_screen_id?: string | null
+          track_duration_seconds?: number | null
+          track_name?: string | null
+          track_path?: string | null
+          trigger?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "music_rules_table_number_fkey"
+            columns: ["table_number"]
+            isOneToOne: false
+            referencedRelation: "dining_tables"
+            referencedColumns: ["table_number"]
+          },
+          {
+            foreignKeyName: "music_rules_target_screen_id_fkey"
+            columns: ["target_screen_id"]
+            isOneToOne: false
+            referencedRelation: "display_screens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      music_screen_status: {
+        Row: {
+          audio_state: string
+          screen_id: string
+          table_number: number | null
+          track_name: string | null
+          updated_at: string
+        }
+        Insert: {
+          audio_state?: string
+          screen_id: string
+          table_number?: number | null
+          track_name?: string | null
+          updated_at?: string
+        }
+        Update: {
+          audio_state?: string
+          screen_id?: string
+          table_number?: number | null
+          track_name?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "music_screen_status_screen_id_fkey"
+            columns: ["screen_id"]
+            isOneToOne: true
+            referencedRelation: "display_screens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           created_at: string
@@ -850,6 +1071,38 @@ export type Database = {
         Returns: Json
       }
       is_team_member: { Args: { _user_id: string }; Returns: boolean }
+      music_claim_order: {
+        Args: { p_device_token: string; p_screen_id: string }
+        Returns: Json
+      }
+      music_enqueue_from_event: {
+        Args: { p_idempotency_key: string }
+        Returns: Json
+      }
+      music_report: {
+        Args: {
+          p_detail?: string
+          p_device_token: string
+          p_event: string
+          p_order_id: string
+          p_screen_id: string
+        }
+        Returns: Json
+      }
+      music_screen_heartbeat: {
+        Args: {
+          p_audio_state: string
+          p_device_token: string
+          p_screen_id: string
+          p_table_number?: number
+          p_track_name?: string
+        }
+        Returns: Json
+      }
+      music_screen_ok: {
+        Args: { p_device_token: string; p_screen_id: string }
+        Returns: boolean
+      }
       sales_cron_token_valid: { Args: { p_token: string }; Returns: boolean }
       screen_assignment_board: {
         Args: {

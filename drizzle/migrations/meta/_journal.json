@@ -57,6 +57,13 @@
       "when": 1795628854025,
       "tag": "0007_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795982063228,
+      "tag": "0008_music_by_function",
+      "breakpoints": true
     }
   ]
 }
