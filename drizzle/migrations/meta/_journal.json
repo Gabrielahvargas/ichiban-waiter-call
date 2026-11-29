@@ -64,6 +64,20 @@
       "when": 1795982063228,
       "tag": "0008_music_by_function",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795982142805,
+      "tag": "0009_music_multi_track",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795982157559,
+      "tag": "0010_show_music_private_storage",
+      "breakpoints": true
     }
   ]
 }

@@ -392,6 +392,7 @@ export type Database = {
       }
       music_orders: {
         Row: {
+          button: number | null
           button_event_id: string
           claimed_at: string | null
           created_at: string
@@ -400,17 +401,20 @@ export type Database = {
           environment: Database["public"]["Enums"]["app_env"]
           expires_at: string
           finished_at: string | null
+          gesture: string | null
           id: string
-          rule_id: string
+          rule_id: string | null
           screen_id: string
           started_at: string | null
           status: string
           table_number: number
           target_kind: string
+          track_id: string | null
           track_name: string | null
           track_path: string
         }
         Insert: {
+          button?: number | null
           button_event_id: string
           claimed_at?: string | null
           created_at?: string
@@ -419,17 +423,20 @@ export type Database = {
           environment: Database["public"]["Enums"]["app_env"]
           expires_at: string
           finished_at?: string | null
+          gesture?: string | null
           id?: string
-          rule_id: string
+          rule_id?: string | null
           screen_id: string
           started_at?: string | null
           status?: string
           table_number: number
           target_kind?: string
+          track_id?: string | null
           track_name?: string | null
           track_path: string
         }
         Update: {
+          button?: number | null
           button_event_id?: string
           claimed_at?: string | null
           created_at?: string
@@ -438,13 +445,15 @@ export type Database = {
           environment?: Database["public"]["Enums"]["app_env"]
           expires_at?: string
           finished_at?: string | null
+          gesture?: string | null
           id?: string
-          rule_id?: string
+          rule_id?: string | null
           screen_id?: string
           started_at?: string | null
           status?: string
           table_number?: number
           target_kind?: string
+          track_id?: string | null
           track_name?: string | null
           track_path?: string
         }
@@ -515,50 +524,59 @@ export type Database = {
       }
       music_rules: {
         Row: {
+          button: number
           created_at: string
           duration_seconds: number
           enabled: boolean
           environment: Database["public"]["Enums"]["app_env"]
+          gesture: string
           id: string
           table_number: number
           target_kind: string
           target_screen_id: string | null
           track_duration_seconds: number | null
+          track_id: string | null
           track_name: string | null
           track_path: string | null
-          trigger: string
+          trigger: string | null
           updated_at: string
           updated_by: string | null
         }
         Insert: {
+          button: number
           created_at?: string
           duration_seconds: number
           enabled?: boolean
           environment?: Database["public"]["Enums"]["app_env"]
+          gesture: string
           id?: string
           table_number: number
           target_kind?: string
           target_screen_id?: string | null
           track_duration_seconds?: number | null
+          track_id?: string | null
           track_name?: string | null
           track_path?: string | null
-          trigger?: string
+          trigger?: string | null
           updated_at?: string
           updated_by?: string | null
         }
         Update: {
+          button?: number
           created_at?: string
           duration_seconds?: number
           enabled?: boolean
           environment?: Database["public"]["Enums"]["app_env"]
+          gesture?: string
           id?: string
           table_number?: number
           target_kind?: string
           target_screen_id?: string | null
           track_duration_seconds?: number | null
+          track_id?: string | null
           track_name?: string | null
           track_path?: string | null
-          trigger?: string
+          trigger?: string | null
           updated_at?: string
           updated_by?: string | null
         }
@@ -575,6 +593,13 @@ export type Database = {
             columns: ["target_screen_id"]
             isOneToOne: false
             referencedRelation: "display_screens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "music_rules_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: false
+            referencedRelation: "music_tracks"
             referencedColumns: ["id"]
           },
         ]
@@ -610,6 +635,39 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      music_tracks: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          duration_seconds: number | null
+          environment: Database["public"]["Enums"]["app_env"]
+          file_name: string
+          id: string
+          size_bytes: number | null
+          storage_path: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          duration_seconds?: number | null
+          environment?: Database["public"]["Enums"]["app_env"]
+          file_name: string
+          id?: string
+          size_bytes?: number | null
+          storage_path: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          duration_seconds?: number | null
+          environment?: Database["public"]["Enums"]["app_env"]
+          file_name?: string
+          id?: string
+          size_bytes?: number | null
+          storage_path?: string
+        }
+        Relationships: []
       }
       profiles: {
         Row: {

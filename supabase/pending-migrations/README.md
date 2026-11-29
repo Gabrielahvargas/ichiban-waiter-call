@@ -1,11 +1,22 @@
-# Pending migrations (not applied)
+# Music migrations — applied November 29, 2026
+
+The owner authorised activation. Both SQL files were applied byte-for-byte through
+the migration tool and are recorded in `drizzle/migrations/0008_music_by_function.sql`
+and `0009_music_multi_track.sql`. Do not apply these copies again; they remain here
+for the isolated regression tests.
+
+Private bucket `show-music` was created (15MB, audio/mpeg). Admin-only storage
+policies are recorded in `drizzle/migrations/0010_show_music_private_storage.sql`.
+No rules were enabled during activation.
+
+## Original pilot instructions (historical)
 
 Preview and the published app share one database, so these files are kept out of
 `supabase/migrations/` until the owner authorises applying them.
 
 To activate the "Música por función" pilot:
 1. Apply `20261129180000_music_by_function.sql` with the migration tool (byte-for-byte),
-   then move it into `supabase/migrations/`.
+   (the tool records applied SQL in `drizzle/migrations/`).
 2. Create a private storage bucket `show-music` (15MB limit, audio/mpeg) with the storage
    tool and add admin-only policies on `storage.objects` for `bucket_id = 'show-music'`.
 3. In Settings → "Música por función", choose table, upload MP3, seconds, player screen, save, enable.

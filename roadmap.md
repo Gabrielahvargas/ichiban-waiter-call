@@ -28,6 +28,6 @@ Hecho:
 
 - [x] Piloto «Música por función» en vista previa (sin aplicar a la base, sin publicar)
 - [x] Música por función v2 en vista previa: biblioteca de canciones y varias reglas (botones 1-4, uno/dos toques)
-- [ ] Activar piloto: aplicar migraciones pendientes v1+v2 + bucket privado show-music (espera autorización del dueño)
+- [x] Activar piloto: migraciones v1+v2 aplicadas y bucket privado show-music creado con acceso solo admin
 - [ ] Probar con botón y parlante reales en Ichiban: medir del toque al sonido
 - [ ] Prueba física: botón de cocinero dos toques → parlante Bluetooth, medir toque→audio
