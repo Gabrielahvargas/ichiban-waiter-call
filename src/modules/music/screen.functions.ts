@@ -1,0 +1,101 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+
+/**
+ * Paired screens (not signed in) prove their device token to the database
+ * functions; only orders addressed to that screen are returned, and the track
+ * link is a short-lived signed URL created here after the claim succeeded.
+ */
+const auth = z.object({ screenId: z.string().uuid(), token: z.string().min(16).max(200) });
+
+async function rpc(
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const url = process.env["SUPABASE_URL"];
+  const key = process.env["SUPABASE_PUBLISHABLE_KEY"] ?? process.env["SUPABASE_ANON_KEY"];
+  if (!url || !key) return null;
+  const res = await fetch(`${url}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: key, "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as Record<string, unknown>;
+}
+
+export const musicHeartbeat = createServerFn({ method: "POST" })
+  .inputValidator(
+    auth.extend({
+      audioState: z.enum(["locked", "ready", "playing", "blocked", "error"]),
+      trackName: z.string().max(200).nullable(),
+      tableNumber: z.number().int().nullable(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const r = await rpc("music_screen_heartbeat", {
+      p_screen_id: data.screenId,
+      p_device_token: data.token,
+      p_audio_state: data.audioState,
+      p_track_name: data.trackName,
+      p_table_number: data.tableNumber,
+    });
+    if (!r?.["ok"]) return { available: r !== null, designated: false };
+    return { available: true, designated: Boolean(r["designated"]) };
+  });
+
+export const musicClaim = createServerFn({ method: "POST" })
+  .inputValidator(auth)
+  .handler(async ({ data }) => {
+    const r = await rpc("music_claim_order", {
+      p_screen_id: data.screenId,
+      p_device_token: data.token,
+    });
+    const o = r?.["order"] as
+      | {
+          id: string;
+          table_number: number;
+          track_path: string;
+          track_name: string | null;
+          duration_seconds: number;
+          button_event_id: string;
+          expires_at: string;
+        }
+      | null
+      | undefined;
+    if (!o) return { order: null };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: s } = await supabaseAdmin.storage
+      .from("show-music")
+      .createSignedUrl(o.track_path, 120);
+    return {
+      order: {
+        id: o.id,
+        tableNumber: o.table_number,
+        trackName: o.track_name,
+        seconds: o.duration_seconds,
+        buttonEventId: o.button_event_id,
+        expiresAt: o.expires_at,
+        url: s?.signedUrl ?? null,
+      },
+    };
+  });
+
+export const musicReport = createServerFn({ method: "POST" })
+  .inputValidator(
+    auth.extend({
+      orderId: z.string().uuid(),
+      event: z.enum(["started", "finished", "busy", "blocked", "error", "expired"]),
+      detail: z.string().max(300).nullable(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const r = await rpc("music_report", {
+      p_screen_id: data.screenId,
+      p_device_token: data.token,
+      p_order_id: data.orderId,
+      p_event: data.event,
+      p_detail: data.detail,
+    });
+    return { ok: Boolean(r?.["ok"]) };
+  });

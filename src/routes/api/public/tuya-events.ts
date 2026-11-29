@@ -94,7 +94,25 @@ export const Route = createFileRoute("/api/public/tuya-events")({
           }
         }
 
-        return json({ ok: true, ...(data as Record<string, unknown>), light }, 200);
+        // Show music ("Música por función"): button 1 double click. button_events is the
+        // durable outbox; retries of the same event_id never duplicate the order.
+        // Isolated: any failure here never affects calls or SERVER lights.
+        let music: unknown = { status: "skipped" };
+        if (parsed.button === 1 && parsed.click_type === "double_click") {
+          try {
+            const r = await supabaseAdmin.rpc(
+              "music_enqueue_from_event" as never,
+              {
+                p_idempotency_key: parsed.event_id,
+              } as never,
+            );
+            music = r.error ? { status: "error", detail: r.error.message } : r.data;
+          } catch (e) {
+            music = { status: "error", detail: e instanceof Error ? e.message : "unknown_error" };
+          }
+        }
+
+        return json({ ok: true, ...(data as Record<string, unknown>), light, music }, 200);
       },
     },
   },

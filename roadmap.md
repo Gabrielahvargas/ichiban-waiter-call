@@ -25,3 +25,7 @@ Hecho:
 
 - [x] Botones físicos configurables por mesa (llamar/atender entre 1-4) en Configuración, con validación y resolución del mapeo en el servidor
 - [x] Botonera móvil admin (/remote): botones Llamar/Atendida por mesa real, diseño v2 alto contraste; sync luz Server; EN/ES; no publicar
+
+- [x] Piloto «Música por función» en vista previa (sin aplicar a la base, sin publicar)
+- [ ] Activar piloto: aplicar migración pendiente + bucket privado show-music (espera autorización del dueño)
+- [ ] Prueba física: botón de cocinero dos toques → parlante Bluetooth, medir toque→audio

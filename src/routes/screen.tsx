@@ -5,6 +5,7 @@ import { CallGrid } from "@/components/CallGrid";
 import { Button } from "@/components/ui/button";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { SoundUnlockBanner } from "@/components/SoundUnlockBanner";
+import { ShowAudioControl } from "@/components/music/ShowAudioControl";
 import { playSound } from "@/modules/sound";
 import { useI18n } from "@/i18n";
 import { callRpc } from "@/modules/shared/rpc";
@@ -451,6 +452,7 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
         </span>
         <div className="flex items-center gap-2">
           <SoundUnlockBanner enabled={soundMode !== "none"} />
+          <ShowAudioControl screenId={session.screenId} token={session.token} />
           <LanguageSwitcher />
           <button
             type="button"

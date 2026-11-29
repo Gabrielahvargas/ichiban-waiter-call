@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { AppShell, useLanguagePreference } from "@/components/AppShell";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { MusicRuleCard } from "@/components/music/MusicRuleCard";
 import { Protected } from "@/components/Protected";
 import { supabase } from "@/integrations/supabase/client";
 import { useI18n } from "@/i18n";
@@ -202,6 +203,7 @@ function SettingsPage() {
             />
           </Section>
 
+          <MusicRuleCard />
           <Section title={t("settings.soundSection")}>
             <Choice
               label={t("settings.soundMode")}
