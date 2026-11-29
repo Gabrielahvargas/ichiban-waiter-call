@@ -3,11 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: { fn: string; args: unknown }[] = [];
 let musicFails = false;
+let musicError: { code?: string; message: string } | null = null;
+// Minimal emulation of the DB: events deduped by event_id, orders unique per event,
+// expiry measured from the original persisted event time.
+const events = new Map<string, number>();
+const orders = new Set<string>();
+let nowMs = 0;
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     rpc: async (fn: string, args: unknown) => {
       calls.push({ fn, args });
       if (fn === "ingest_button_event") {
+        const k = (args as { p_idempotency_key: string }).p_idempotency_key;
+        if (!events.has(k)) events.set(k, nowMs);
         const b = (args as { p_button: number }).p_button;
         return {
           data: {
@@ -17,7 +25,13 @@ vi.mock("@/integrations/supabase/client.server", () => ({
           error: null,
         };
       }
-      if (musicFails) throw new Error("music table missing");
+      if (musicFails) throw new Error("connection reset");
+      if (musicError) return { data: null, error: musicError };
+      const k = (args as { p_idempotency_key: string }).p_idempotency_key;
+      if (nowMs >= (events.get(k) ?? 0) + 10_000)
+        return { data: { result: "expired" }, error: null };
+      if (orders.has(k)) return { data: { result: "duplicate" }, error: null };
+      orders.add(k);
       return { data: { result: "order_created" }, error: null };
     },
   },
@@ -26,7 +40,7 @@ vi.mock("@/lib/shared-light.server", () => ({
   syncSharedLight: async (r: string) => ({ status: "sent", r }),
 }));
 
-const { Route } = await import("./tuya-events");
+const { Route } = await import("@/routes/api/public/tuya-events");
 const POST = (
   Route.options as unknown as {
     server: { handlers: { POST: (c: { request: Request }) => Promise<Response> } };
@@ -53,6 +67,10 @@ beforeEach(() => {
   process.env["TUYA_WEBHOOK_SECRET"] = "s3cret";
   calls.length = 0;
   musicFails = false;
+  musicError = null;
+  events.clear();
+  orders.clear();
+  nowMs = 0;
 });
 
 describe("tuya-events music hook", () => {
@@ -91,12 +109,44 @@ describe("tuya-events music hook", () => {
     expect(r.light.status).toBe("sent");
   });
 
-  it("a music failure never breaks the event response", async () => {
+  it("first enqueue fails -> 503 for redelivery; retry creates exactly one order", async () => {
     musicFails = true;
-    const res = await POST({ request: req(ev(1, "double_click")) });
-    expect(res.status).toBe(200);
-    const r = await res.json();
-    expect(r.result).toBe("ignored_unmapped_button");
-    expect(r.music.status).toBe("error");
+    const first = await POST({ request: req(ev(1, "double_click", "evt-retry-1")) });
+    expect(first.status).toBe(503);
+    expect(orders.size).toBe(0);
+    musicFails = false;
+    nowMs = 2_000;
+    const second = await POST({ request: req(ev(1, "double_click", "evt-retry-1")) });
+    expect(second.status).toBe(200);
+    expect((await second.json()).music).toEqual({ result: "order_created" });
+    const third = await POST({ request: req(ev(1, "double_click", "evt-retry-1")) });
+    expect((await third.json()).music).toEqual({ result: "duplicate" });
+    expect(orders.size).toBe(1);
+    expect(events.size).toBe(1);
+  });
+
+  it("retry after the 10 s window from the original event creates no order", async () => {
+    musicError = { code: "08006", message: "connection failure" };
+    expect((await POST({ request: req(ev(1, "double_click", "evt-late-1")) })).status).toBe(503);
+    musicError = null;
+    nowMs = 11_000;
+    const r = await POST({ request: req(ev(1, "double_click", "evt-late-1")) });
+    expect(r.status).toBe(200);
+    expect((await r.json()).music).toEqual({ result: "expired" });
+    expect(orders.size).toBe(0);
+  });
+
+  it("feature schema missing is treated as inactive (200, no retry loop)", async () => {
+    musicError = { code: "PGRST202", message: "Could not find the function" };
+    const r = await POST({ request: req(ev(1, "double_click")) });
+    expect(r.status).toBe(200);
+    expect((await r.json()).music).toEqual({ status: "inactive" });
+  });
+
+  it("calls and lights never see the music path: red button with music broken still 200", async () => {
+    musicFails = true;
+    const r = await POST({ request: req(ev(3, "single_click")) });
+    expect(r.status).toBe(200);
+    expect((await r.json()).light.status).toBe("sent");
   });
 });

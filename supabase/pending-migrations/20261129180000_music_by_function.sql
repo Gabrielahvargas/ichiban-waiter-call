@@ -117,6 +117,17 @@ BEGIN
      AND trigger = 'chef_button_double_click' AND target_kind = 'screen_local'
      AND target_screen_id IS NOT NULL AND track_path IS NOT NULL;
   IF NOT FOUND THEN RETURN jsonb_build_object('result','no_active_rule'); END IF;
+  -- Delayed retries never create an order past the window, measured from the
+  -- original persisted event time (not the retry time).
+  IF now() >= v_ev.received_at + interval '10 seconds' THEN
+    IF NOT EXISTS (SELECT 1 FROM public.music_orders WHERE button_event_id = v_ev.id AND rule_id = v_rule.id) THEN
+      INSERT INTO public.music_playback_log (screen_id, table_number, button_event_id, event, detail)
+      VALUES (v_rule.target_screen_id, v_ev.table_number, v_ev.id, 'expired', 'enqueue_after_window');
+    END IF;
+    RETURN jsonb_build_object('result','expired');
+  END IF;
+  -- No retroactivity: a rule enabled/changed after the press never applies to it.
+  IF v_rule.updated_at > v_ev.received_at THEN RETURN jsonb_build_object('result','rule_newer_than_event'); END IF;
 
   INSERT INTO public.music_orders (environment, button_event_id, rule_id, target_kind, screen_id,
     table_number, track_path, track_name, duration_seconds, expires_at)

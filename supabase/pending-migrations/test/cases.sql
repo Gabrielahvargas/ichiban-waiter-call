@@ -49,10 +49,29 @@ SELECT pg_temp.eq('otra pantalla no reporta', music_report('22222222-2222-2222-2
 SELECT pg_temp.eq('reporta comenzo', music_report('11111111-1111-1111-1111-111111111111','token-ichiban-xxxxxxxx',(SELECT id FROM music_orders LIMIT 1),'started')->>'ok', 'true');
 SELECT pg_temp.eq('reporta termino', music_report('11111111-1111-1111-1111-111111111111','token-ichiban-xxxxxxxx',(SELECT id FROM music_orders LIMIT 1),'finished','limit_20s')->>'ok', 'true');
 
--- Expiry: event 11 s old never plays
-SELECT pg_temp.eq('evento viejo genera orden', pg_temp.ev('e-old',300,1,'double_click','dev300',NULL,'production','11 seconds'), 'order_created');
+-- Interruption between ingest and enqueue: the event is persisted, enqueue never ran.
+-- The bridge redelivery (same event_id) completes it exactly once.
+INSERT INTO button_events (idempotency_key,table_number,button,click_type,device_id,source)
+VALUES ('e-crash',300,1,'double_click','dev300','gateway:dev300');
+SELECT pg_temp.eq('reintento tras corte crea orden', music_enqueue_from_event('e-crash')->>'result', 'order_created');
+SELECT pg_temp.eq('segundo reintento no duplica', music_enqueue_from_event('e-crash')->>'result', 'duplicate');
+SELECT pg_temp.eq('exactamente una orden tras corte', (SELECT count(*)::text FROM music_orders o JOIN button_events b ON b.id=o.button_event_id WHERE b.idempotency_key='e-crash'), '1');
+UPDATE music_orders SET status='finished' WHERE button_event_id=(SELECT id FROM button_events WHERE idempotency_key='e-crash');
+
+-- Expiry: a retry arriving 11 s after the original press creates nothing
+SELECT pg_temp.eq('reintento tras vencer no crea orden', pg_temp.ev('e-old',300,1,'double_click','dev300',NULL,'production','11 seconds'), 'expired');
+SELECT pg_temp.eq('sin orden para evento vencido', (SELECT count(*)::text FROM music_orders o JOIN button_events b ON b.id=o.button_event_id WHERE b.idempotency_key='e-old'), '0');
+SELECT pg_temp.eq('segundo reintento vencido tampoco', music_enqueue_from_event('e-old')->>'result', 'expired');
+-- Order created in time but not claimed within 10 s is expired at claim, never played
+SELECT pg_temp.eq('orden a tiempo', pg_temp.ev('e-late',300,1,'double_click','dev300'), 'order_created');
+UPDATE music_orders SET expires_at = now() - interval '1 second' WHERE button_event_id = (SELECT id FROM button_events WHERE idempotency_key='e-late');
 SELECT pg_temp.eq('vencida no se entrega', (music_claim_order('11111111-1111-1111-1111-111111111111','token-ichiban-xxxxxxxx')->'order')::text, 'null');
-SELECT pg_temp.eq('vencida registrada', (SELECT status FROM music_orders o JOIN button_events b ON b.id=o.button_event_id WHERE b.idempotency_key='e-old'), 'expired');
+SELECT pg_temp.eq('vencida registrada', (SELECT status FROM music_orders o JOIN button_events b ON b.id=o.button_event_id WHERE b.idempotency_key='e-late'), 'expired');
+-- No retroactivity: event before the rule was (re)enabled
+INSERT INTO button_events (idempotency_key,table_number,button,click_type,device_id,source,received_at)
+VALUES ('e-before',300,1,'double_click','dev300','gateway:dev300', now() - interval '2 seconds');
+UPDATE music_rules SET duration_seconds = 25;
+SELECT pg_temp.eq('regla posterior al evento no aplica', music_enqueue_from_event('e-before')->>'result', 'rule_newer_than_event');
 
 SELECT pg_temp.eq('heartbeat designada', music_screen_heartbeat('11111111-1111-1111-1111-111111111111','token-ichiban-xxxxxxxx','ready')->>'designated', 'true');
 SELECT pg_temp.eq('heartbeat no designada', music_screen_heartbeat('22222222-2222-2222-2222-222222222222','token-otra-xxxxxxxxxxx','ready')->>'designated', 'false');

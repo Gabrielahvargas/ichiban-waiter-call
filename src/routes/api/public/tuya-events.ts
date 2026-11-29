@@ -25,6 +25,11 @@ const payloadSchema = z.object({
   click_type: z.enum(["single_click", "double_click", "long_click"]).default("single_click"),
 });
 
+/** PostgREST/Postgres codes meaning the music tables/function do not exist yet. */
+function isSchemaMissing(e: { code?: string; message?: string }): boolean {
+  return ["PGRST202", "PGRST205", "42883", "42P01"].includes(e.code ?? "");
+}
+
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -94,11 +99,13 @@ export const Route = createFileRoute("/api/public/tuya-events")({
           }
         }
 
-        // Show music ("Música por función"): button 1 double click. button_events is the
-        // durable outbox; retries of the same event_id never duplicate the order.
-        // Isolated: any failure here never affects calls or SERVER lights.
+        // Show music ("Música por función"): button 1 double click only. The event is
+        // already persisted (deduped by event_id); if enqueueing fails for a retryable
+        // reason we answer 503 so the bridge redelivers and the retry finishes the
+        // enqueue. Missing feature schema means the pilot is inactive (200).
         let music: unknown = { status: "skipped" };
         if (parsed.button === 1 && parsed.click_type === "double_click") {
+          let failure: string | null = null;
           try {
             const r = await supabaseAdmin.rpc(
               "music_enqueue_from_event" as never,
@@ -106,9 +113,17 @@ export const Route = createFileRoute("/api/public/tuya-events")({
                 p_idempotency_key: parsed.event_id,
               } as never,
             );
-            music = r.error ? { status: "error", detail: r.error.message } : r.data;
+            if (!r.error) music = r.data;
+            else if (isSchemaMissing(r.error)) music = { status: "inactive" };
+            else failure = r.error.message;
           } catch (e) {
-            music = { status: "error", detail: e instanceof Error ? e.message : "unknown_error" };
+            failure = e instanceof Error ? e.message : "unknown_error";
+          }
+          if (failure !== null) {
+            return json(
+              { ok: false, error: "music_enqueue_retry", detail: failure, ...(data as object) },
+              503,
+            );
           }
         }
 
