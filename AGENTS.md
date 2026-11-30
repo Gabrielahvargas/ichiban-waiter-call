@@ -21,3 +21,4 @@
 - Show scheduling derives app receipt from the order's existing ten-second expiry window and uses server time plus monotonic waiting; reserve the screen while preparing and cancel on teardown. Why: the current bridge does not forward physical event time, and TV clock drift or unmounts must not cause duplicate or stale playback.
 - Schema for unapproved pilots stays in `supabase/pending-migrations/` with a local throwaway-Postgres test until the owner authorises applying it. Why: preview and production share one database.
 - The gateway webhook skips call and SERVER-light side effects when `ingest_button_event` reports `duplicate`; a 503 for a failed music enqueue is therefore safe on any button. Why: redeliveries must only finish the idempotent music enqueue, never repeat call/light work.
+- Keep the screen music controller mounted and portal its controls into the audio menu. Why: opening or closing a menu must not stop playback or reset audio activation.

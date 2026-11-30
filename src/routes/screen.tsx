@@ -284,12 +284,13 @@ function PairingView({ onPaired }: { onPaired: (s: DeviceSession) => void }) {
 
 /* ------------------------------------------------------------- display */
 
-type Mode = "display" | "pin" | "menu" | "assign";
+type Mode = "display" | "pin" | "menu" | "assign" | "audio";
 
 function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpaired: () => void }) {
   const { t } = useI18n();
   const { state, connection, serverNow } = useScreenState(session);
   const [mode, setMode] = useState<Mode>("display");
+  const [audioHost, setAudioHost] = useState<HTMLDivElement | null>(null);
   const [pinSession, setPinSession] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -446,13 +447,14 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
           : undefined
       }
     >
-      <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 pb-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-2">
         <span className="font-display text-lg font-semibold uppercase tracking-widest text-muted-foreground">
           {state?.screen.name ?? session.name} · {t("live.pendingCount", { count: pendingCount })}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SoundUnlockBanner enabled={soundMode !== "none"} />
-          <ShowAudioControl screenId={session.screenId} token={session.token} />
+          <ShowAudioControl screenId={session.screenId} token={session.token}
+            menuHost={audioHost} onOpen={() => setMode("audio")} />
           <LanguageSwitcher />
           <button
             type="button"
@@ -513,10 +515,16 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
         <MenuOverlay
           onClose={() => setMode("display")}
           onAssign={() => setMode("assign")}
+          onAudio={() => setMode("audio")}
           tables={state?.screen.tables ?? null}
           orientation={orientation}
           onToggleOrientation={() => void changeOrientation(orientation === "portrait" ? "landscape" : "portrait")}
         />
+      )}
+      {mode === "audio" && (
+        <Overlay title={t("music.dl_download")} hint="" onClose={() => setMode("display")}>
+          <div ref={setAudioHost} className="max-h-[68dvh] w-full max-w-lg overflow-y-auto px-2 py-1" />
+        </Overlay>
       )}
       {mode === "assign" && pinSession && (
         <AssignOverlay
@@ -632,12 +640,14 @@ function PinOverlay({
 function MenuOverlay({
   onClose,
   onAssign,
+  onAudio,
   tables,
   orientation,
   onToggleOrientation,
 }: {
   onClose: () => void;
   onAssign: () => void;
+  onAudio: () => void;
   tables: number[] | null;
   orientation: ScreenOrientation;
   onToggleOrientation: () => void;
@@ -645,6 +655,7 @@ function MenuOverlay({
   const { t } = useI18n();
   const items = useMemo(
     () => [
+      { key: "audio", label: t("music.dl_download"), run: onAudio },
       { key: "assign", label: t("screen.assignments"), run: onAssign },
       {
         key: "orientation",
@@ -653,22 +664,23 @@ function MenuOverlay({
       },
       { key: "exit", label: t("screen.exitMenu"), run: onClose },
     ],
-    [t, onAssign, onClose, orientation, onToggleOrientation],
+    [t, onAssign, onAudio, onClose, orientation, onToggleOrientation],
   );
 
   return (
     <Overlay title={t("screen.menu")} hint={t("screen.remoteHint")} onClose={onClose}>
       <div className="flex w-full max-w-md flex-col gap-[1.5vh]">
         {items.map((item, i) => (
-          <button
+          <Button
             key={item.key}
             type="button"
             data-nav-initial={i === 0 ? true : undefined}
             onClick={item.run}
-            className="rounded-xl border border-border bg-card px-6 py-[2vh] text-left font-display text-[clamp(1rem,4vh,1.5rem)] font-bold uppercase"
+            variant="outline"
+            className="h-auto min-h-12 justify-start whitespace-normal rounded-md px-6 py-[2vh] text-left font-display text-xl font-bold uppercase"
           >
             {item.label}
-          </button>
+          </Button>
         ))}
       </div>
       <dl className="mt-[2vh] grid grid-cols-2 gap-x-8 gap-y-1 text-sm text-muted-foreground">

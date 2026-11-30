@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Download, Volume2, Music2, Radio } from "lucide-react";
 
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -50,7 +52,12 @@ function beepUrl(): string {
  * paired in the device's system settings; we only use the active audio output
  * and never claim to detect the speaker.
  */
-export function ShowAudioControl({ screenId, token }: { screenId: string; token: string }) {
+export function ShowAudioControl({ screenId, token, menuHost, onOpen }: {
+  screenId: string;
+  token: string;
+  menuHost: HTMLElement | null;
+  onOpen: () => void;
+}) {
   const { t } = useI18n();
   const [designated, setDesignated] = useState(false);
   const [state, setState] = useState<AudioState>("locked");
@@ -60,6 +67,8 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
   const [dl, setDl] = useState<DownloadState>("none");
   const [dlProgress, setDlProgress] = useState("");
   const [awake, setAwake] = useState(false);
+  const [trackNames, setTrackNames] = useState<string[]>([]);
+  const downloadButton = useRef<HTMLButtonElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -70,6 +79,7 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     engine.current = new ShowEngine();
     return () => {
       engine.current?.stop();
+      stopKeepAwake();
       release(localStorage, leaseKey(screenId), owner.current);
     };
   }, [screenId]);
@@ -100,13 +110,13 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
   // Which songs this screen needs, and whether they are already on the device.
   const checkTracks = async () => {
     const { tracks } = await musicScreenTracks({ data: auth });
+    setTrackNames(tracks.map((track) => track.name));
     if (!tracks.length) return { tracks, missing: 0 };
     let missing = 0;
     for (const tr of tracks) if (!(await hasTrack(tr.path))) missing++;
     return { tracks, missing };
   };
   useEffect(() => {
-    if (!designated) return;
     let alive = true;
     const run = () =>
       checkTracks()
@@ -116,16 +126,15 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
             d === "downloading" ? d : !tracks.length ? "none" : missing ? "missing" : "ready",
           );
         })
-        .catch(() => undefined);
+        .catch(() => { if (alive) setDl("error"); });
     void run();
     const id = setInterval(run, 60000);
     return () => {
       alive = false;
       clearInterval(id);
-      stopKeepAwake();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [designated, screenId, token]);
+  }, [designated, screenId, token, menuHost]);
 
   // Short polling for this screen's own orders (atomic claim on the server).
   useEffect(() => {
@@ -208,8 +217,6 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designated, screenId, token]);
 
-  if (!designated) return null;
-
   async function activate() {
     if (engine.current?.state !== "idle") return;
     const ok = await engine.current?.unlock();
@@ -217,9 +224,12 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
     if (ok && localStorage.getItem(KEEP_AWAKE_KEY) === "1") setAwake(await startKeepAwake());
   }
   async function download() {
+    if (dl === "downloading") return;
+    const restoreFocus = document.activeElement === downloadButton.current;
     setDl("downloading");
     try {
       const { tracks } = await musicScreenTracks({ data: auth });
+      setTrackNames(tracks.map((track) => track.name));
       let i = 0;
       for (const tr of tracks) {
         setDlProgress(`${++i}/${tracks.length}`);
@@ -233,6 +243,9 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
       setDl("error");
     } finally {
       setDlProgress("");
+      requestAnimationFrame(() => {
+        if (restoreFocus && document.activeElement === document.body) downloadButton.current?.focus();
+      });
     }
   }
   async function toggleAwake() {
@@ -262,62 +275,43 @@ export function ShowAudioControl({ screenId, token }: { screenId: string; token:
         : state === "locked"
           ? "text-muted-foreground"
           : "text-destructive";
-  return (
-    <div
-      className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
-      aria-live="polite"
-    >
-      <span className="font-semibold uppercase tracking-wide">{t("music.screenTitle")}:</span>
-      <span className={cn("font-semibold", tone)}>{t(`music.s_${state}` as never)}</span>
-      {now && (
-        <span className="max-w-40 truncate">
-          · {t("music.playingInfo", { track: now.track, table: String(now.table) })}
-        </span>
-      )}
-      {(state === "locked" || state === "blocked") && (
-        <Button
-          type="button"
-          onClick={() => void activate()}
-          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
-        >
-          {t("music.activate")}
+  const busy = state === "playing" || state === "waiting";
+  return <>
+    {designated && <Button type="button" variant="outline" onClick={onOpen}>
+      <Music2 />{t("music.screenTitle")}
+    </Button>}
+    {menuHost && createPortal(
+      <div className="flex w-full max-w-lg flex-col gap-3 text-left">
+        <div className="border-b border-border pb-3" role="status" aria-live="polite">
+          <p className={cn("text-lg font-semibold", tone)}>{t(`music.s_${state}` as never)}</p>
+          {now && <p className="break-words text-sm">{t("music.playingInfo", { track: now.track, table: String(now.table) })}</p>}
+          <p className={cn("mt-2 text-sm", dl === "error" ? "text-destructive" : "text-muted-foreground")}>
+            {dl === "ready" ? t("music.dl_ready")
+              : dl === "downloading" ? `${t("music.dl_downloading")} ${dlProgress}`
+              : dl === "error" ? t("music.dl_failed")
+              : dl === "none" ? t("music.dl_empty") : t("music.dl_pending")}
+          </p>
+          {trackNames.map((name, i) => <p key={`${i}-${name}`} className="mt-1 break-words text-sm">{name}</p>)}
+        </div>
+        <Button ref={downloadButton} type="button" data-nav-initial variant="default"
+          onClick={() => void download()} disabled={dl === "downloading"}
+          className="h-auto min-h-12 justify-start whitespace-normal px-4 py-3 text-base">
+          <Download />{dl === "error" ? t("music.dl_error") : t("music.dl_downloadDevice")}
         </Button>
-      )}
-      {state !== "locked" && state !== "playing" && state !== "waiting" && (
-        <Button
-          type="button"
-          onClick={() => void test()}
-          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
-        >
-          {t("music.test")}
+        <Button type="button" variant="outline" onClick={() => void activate()}
+          disabled={busy} className="h-auto min-h-12 justify-start whitespace-normal px-4 py-3 text-base">
+          <Volume2 />{t("music.activate")}
         </Button>
-      )}
-      {dl !== "none" && (
-        <Button
-          type="button"
-          onClick={() => void download()}
-          disabled={dl === "downloading"}
-          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
-        >
-          {dl === "downloading"
-            ? `${t("music.dl_downloading")} ${dlProgress}`
-            : dl === "ready"
-              ? t("music.dl_ready")
-              : dl === "error"
-                ? t("music.dl_error")
-                : t("music.dl_download")}
+        <Button type="button" variant="outline" onClick={() => void test()}
+          disabled={state === "locked" || state === "blocked" || busy}
+          className="h-auto min-h-12 justify-start whitespace-normal px-4 py-3 text-base">
+          <Volume2 />{t("music.test")}
         </Button>
-      )}
-      {state !== "locked" && (
-        <Button
-          type="button"
-          onClick={() => void toggleAwake()}
-          aria-pressed={awake}
-          className="ml-1 rounded border border-border px-2 py-0.5 font-semibold"
-        >
-          {awake ? t("music.awake_on") : t("music.awake_off")}
+        <Button type="button" variant="outline" onClick={() => void toggleAwake()}
+          disabled={state === "locked" || state === "blocked"} aria-pressed={awake}
+          className="h-auto min-h-12 justify-start whitespace-normal px-4 py-3 text-base">
+          <Radio />{awake ? t("music.awake_on") : t("music.awake_off")}
         </Button>
-      )}
-    </div>
-  );
+      </div>, menuHost)}
+  </>;
 }

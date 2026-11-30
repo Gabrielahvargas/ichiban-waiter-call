@@ -15,6 +15,7 @@
 - [x] Endpoint firmado para el gateway (`/api/public/tuya-events`), inactivo hasta configurar el secreto
 
 En progreso:
+- [x] Descarga de sonido en el menú: estados claros y control remoto comprobados con MP3 real y avisos simulados, sin publicar.
 - [x] Revisar integración de llamadas; mesa 200 configurada 1/2 y otras mesas conservadas 3/4.
 - [x] Probar llamadas reales controladas de 200 y 500: pantalla pendiente/atendida, historial, duplicados y envío independiente a ambos SERVER; 26 pruebas automáticas aprobadas.
 - [ ] Confirmar encendido físico de ambos SERVER: Tuya rechaza las órdenes con 2001 device is offline; requiere reconectar los dispositivos/gateway y nueva pulsación física.
