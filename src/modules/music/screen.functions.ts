@@ -119,12 +119,28 @@ export const musicScreenTracks = createServerFn({ method: "POST" })
     if (!ok) return { tracks: [] as { path: string; name: string; url: string }[] };
     const { data: rules } = await supabaseAdmin
       .from("music_rules" as never)
-      .select("track_path, track_name")
+      .select("track_id, track_path, track_name")
       .eq("target_screen_id", data.screenId)
       .eq("enabled", true);
+    type R = { track_id: string | null; track_path: string | null; track_name: string | null };
+    const list = (rules ?? []) as R[];
+    const ids = [...new Set(list.map((r) => r.track_id).filter((x): x is string => !!x))];
+    const byId = new Map<string, { storage_path: string; file_name: string | null }>();
+    if (ids.length) {
+      const { data: tr } = await supabaseAdmin
+        .from("music_tracks" as never)
+        .select("id, storage_path, file_name")
+        .in("id", ids);
+      for (const t of (tr ?? []) as { id: string; storage_path: string; file_name: string | null }[])
+        byId.set(t.id, t);
+    }
     const seen = new Map<string, string>();
-    for (const r of (rules ?? []) as { track_path: string | null; track_name: string | null }[])
-      if (r.track_path && !seen.has(r.track_path)) seen.set(r.track_path, r.track_name ?? "MP3");
+    for (const r of list) {
+      const t = r.track_id ? byId.get(r.track_id) : undefined;
+      const path = t?.storage_path ?? r.track_path;
+      const name = t?.file_name ?? r.track_name ?? "MP3";
+      if (path && !seen.has(path)) seen.set(path, name);
+    }
     const tracks: { path: string; name: string; url: string }[] = [];
     for (const [path, name] of seen) {
       const { data: s } = await supabaseAdmin.storage.from("show-music").createSignedUrl(path, 300);
