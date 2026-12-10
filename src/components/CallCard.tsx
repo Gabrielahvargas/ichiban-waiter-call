@@ -56,7 +56,7 @@ export function CallCard({ call, now, density, onAttend, busy = false }: CallCar
             ? "pt-4 pb-10"
             : "py-6",
         attended ? "call-card-attended" : "call-card-pending",
-        interactive && "cursor-pointer disabled:cursor-wait",
+        interactive && "cursor-pointer touch-manipulation select-none [&>*]:pointer-events-none disabled:cursor-wait",
       )}
     >
       <span

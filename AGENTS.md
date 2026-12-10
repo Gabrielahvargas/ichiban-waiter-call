@@ -23,3 +23,4 @@
 - The gateway webhook skips call and SERVER-light side effects when `ingest_button_event` reports `duplicate`; a 503 for a failed music enqueue is therefore safe on any button. Why: redeliveries must only finish the idempotent music enqueue, never repeat call/light work.
 - Keep the screen music controller mounted and portal its controls into the audio menu. Why: opening or closing a menu must not stop playback or reset audio activation.
 - Direct screen attendance updates only the exact pending call ID after paired-screen scope or team authorization, then reconciles SERVER best-effort; demo never dispatches lights. Why: stale taps must not finish a newer call, and lighting failures must not roll back attendance.
+- Pending CallCard uses one full-surface button with non-hit-testing text children and touch-manipulation. Why: every visible region must activate the same attendance action without nested touch targets.
