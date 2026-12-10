@@ -462,7 +462,7 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
             type="button"
             data-nav-initial
             onClick={() => setMode(pinSession ? "menu" : "pin")}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-semibold"
+            className="shrink-0 rounded-[9px] border-[1.5px] border-border px-[18px] py-[9px] text-[21px] leading-[30px] font-semibold"
           >
             {t("screen.menu")}
           </button>
