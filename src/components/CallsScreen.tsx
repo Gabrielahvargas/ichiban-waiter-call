@@ -1,3 +1,4 @@
+import { useAttendCall } from "@/modules/calls/useAttendCall";
 import { useEffect, useMemo, useRef } from "react";
 
 import { CallCard } from "@/components/CallCard";
@@ -25,6 +26,7 @@ export function CallsScreen({ environment }: { environment: AppEnvironment }) {
   const attendedWindow = settings.attended_card_seconds;
   const { calls, connection } = useLiveCalls(environment, attendedWindow);
   const now = useClockTick();
+  const { attend, busyCallId } = useAttendCall();
 
   const visible: Call[] = useMemo(() => {
     return calls
@@ -91,7 +93,7 @@ export function CallsScreen({ environment }: { environment: AppEnvironment }) {
       ) : (
         <div className={cn("grid flex-1 gap-3", gridClasses(visible.length))}>
           {visible.map((call) => (
-            <CallCard key={call.id} call={call} now={now} density={density} />
+            <CallCard key={call.id} call={call} now={now} density={density} onAttend={attend} busy={busyCallId === call.id} />
           ))}
         </div>
       )}

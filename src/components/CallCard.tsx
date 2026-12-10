@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils";
 export interface CallCardProps {
   call: Call;
   now: number;
+  onAttend?: ((call: Call) => void) | undefined;
+  busy?: boolean | undefined;
   /** Bigger type when only one or two cards share the screen. */
   density: "single" | "split" | "grid" | "compact";
 }
 
-export function CallCard({ call, now, density }: CallCardProps) {
+export function CallCard({ call, now, density, onAttend, busy = false }: CallCardProps) {
   const { t } = useI18n();
   const attended = call.status === "attended";
 
@@ -41,8 +43,11 @@ export function CallCard({ call, now, density }: CallCardProps) {
 
   const helperSize = density === "grid" || density === "compact" ? "text-sm" : "text-lg md:text-2xl";
 
+  const interactive = !attended && !!onAttend;
+  const Tag = interactive ? "button" : "article";
   return (
-    <article
+    <Tag
+      {...(interactive ? { type: "button" as const, disabled: busy, onClick: () => onAttend?.(call), "aria-label": t("live.attendTable", { table: call.table_number }), "aria-busy": busy } : {})}
       className={cn(
         "flex h-full min-h-0 w-full flex-col items-center justify-center overflow-hidden rounded-3xl px-4 text-center shadow-2xl transition-colors duration-300",
         density === "compact"
@@ -51,6 +56,7 @@ export function CallCard({ call, now, density }: CallCardProps) {
             ? "pt-4 pb-10"
             : "py-6",
         attended ? "call-card-attended" : "call-card-pending",
+        interactive && "cursor-pointer disabled:cursor-wait",
       )}
     >
       <span
@@ -88,8 +94,8 @@ export function CallCard({ call, now, density }: CallCardProps) {
       )}
 
       <span className={cn("shrink-0 font-medium text-call-helper/90", density === "compact" ? "mt-1" : "mt-2", helperSize)}>
-        {attended ? t("live.helperAttended") : t("live.helperWaiting")}
+        {attended ? t("live.helperAttended") : interactive ? t(busy ? "live.attending" : "live.tapAttend") : t("live.helperWaiting")}
       </span>
-    </article>
+    </Tag>
   );
 }

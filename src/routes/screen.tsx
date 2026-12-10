@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAttendCall } from "@/modules/calls/useAttendCall";
 import { CallGrid } from "@/components/CallGrid";
 import { Button } from "@/components/ui/button";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
@@ -288,7 +289,8 @@ type Mode = "display" | "pin" | "menu" | "assign" | "audio";
 
 function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpaired: () => void }) {
   const { t } = useI18n();
-  const { state, connection, serverNow } = useScreenState(session);
+  const { state, connection, serverNow, reload } = useScreenState(session);
+  const { attend, busyCallId } = useAttendCall(session, reload);
   const [mode, setMode] = useState<Mode>("display");
   const [audioHost, setAudioHost] = useState<HTMLDivElement | null>(null);
   const [pinSession, setPinSession] = useState<string | null>(null);
@@ -498,7 +500,7 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
           <p className="mt-3 text-base text-muted-foreground">{t("screen.menuHint")}</p>
         </div>
       ) : (
-        <CallGrid calls={visible} now={now} portrait={portrait} />
+        <CallGrid calls={visible} now={now} portrait={portrait} onAttend={attend} busyCallId={busyCallId} />
       )}
 
       {mode === "pin" && (

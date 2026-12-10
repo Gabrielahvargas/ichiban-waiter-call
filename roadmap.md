@@ -32,3 +32,4 @@ Hecho:
 - [x] Activar piloto: migraciones v1+v2 aplicadas y bucket privado show-music creado con acceso solo admin
 - [ ] Probar con botón y parlante reales en Ichiban: medir del toque al sonido
 - [ ] Prueba física: botón de cocinero dos toques → parlante Bluetooth, medir toque→audio
+- [x] Atender con toque directo desde tarjetas rojas: acceso seguro, historial y reconciliación SERVER; 65 pruebas aprobadas y toque/clic/Enter comprobados con avisos simulados; sin publicar.

@@ -44,6 +44,12 @@ export const en = {
     },
   },
   live: {
+    tapAttend: "Tap to mark attended",
+    attendTable: "Mark table {table} attended",
+    attending: "Marking attended…",
+    attendError: "Could not finish the call. Try again.",
+    lightWarning: "Call attended; SERVER lights could not be confirmed.",
+
     title: "Live calls",
     empty: "No pending calls",
     emptyHint: "Waiting for table buttons",

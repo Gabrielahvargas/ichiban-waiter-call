@@ -46,6 +46,12 @@ export const es: Dictionary = {
     },
   },
   live: {
+    tapAttend: "Toca para marcar atendida",
+    attendTable: "Marcar mesa {table} atendida",
+    attending: "Marcando atendida…",
+    attendError: "No se pudo terminar la llamada. Inténtalo otra vez.",
+    lightWarning: "Llamada atendida; no se pudo confirmar el cambio de las luces SERVER.",
+
     title: "Llamadas en vivo",
     empty: "No hay llamadas pendientes",
     emptyHint: "Esperando los botones de las mesas",

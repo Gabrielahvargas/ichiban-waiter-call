@@ -17,7 +17,7 @@ export function portraitGridClasses(count: number): string {
   return "grid-cols-2";
 }
 
-export function CallGrid({ calls, now, portrait = false }: { calls: Call[]; now: number; portrait?: boolean }) {
+export function CallGrid({ calls, now, portrait = false, onAttend, busyCallId }: { calls: Call[]; now: number; portrait?: boolean; onAttend?: (call: Call) => void; busyCallId?: string | null }) {
   const density = calls.length <= 1 ? "single" : calls.length === 2 ? "split" : calls.length >= 5 ? "compact" : "grid";
   return (
     <div
@@ -27,7 +27,7 @@ export function CallGrid({ calls, now, portrait = false }: { calls: Call[]; now:
       )}
     >
       {calls.map((call) => (
-        <CallCard key={call.id} call={call} now={now} density={density} />
+        <CallCard key={call.id} call={call} now={now} density={density} onAttend={onAttend} busy={busyCallId === call.id} />
       ))}
     </div>
   );
