@@ -261,3 +261,15 @@ export async function getSharedLightActual(deviceId: string): Promise<SharedLigh
   if (mode === "colour") return "red";
   return "unknown";
 }
+
+/**
+ * Solid colour on every bulb of a table's group (hue 0 = red). Used by the
+ * table tablet; assumes the bulbs expose colour_data_v2 like the SERVER bulbs.
+ */
+export async function setGroupColour(groupId: string, hue: number): Promise<void> {
+  await sendGroupCommands(groupId, [
+    { code: "switch_led", value: true },
+    { code: "work_mode", value: "colour" },
+    { code: "colour_data_v2", value: { h: hue, s: 1000, v: 1000 } },
+  ]);
+}

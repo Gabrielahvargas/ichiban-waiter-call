@@ -21,6 +21,7 @@ import { Route as ScreenRouteImport } from './routes/screen'
 import { Route as ScreensRouteImport } from './routes/screens'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StatsRouteImport } from './routes/stats'
+import { Route as TabletRouteImport } from './routes/tablet'
 import { Route as TvHelpRouteImport } from './routes/tv-help'
 import { Route as WaitersRouteImport } from './routes/waiters'
 import { Route as ApiPublicSalesSyncRouteImport } from './routes/api/public/sales-sync'
@@ -86,6 +87,11 @@ const StatsRoute = StatsRouteImport.update({
   path: '/stats',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TabletRoute = TabletRouteImport.update({
+  id: '/tablet',
+  path: '/tablet',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TvHelpRoute = TvHelpRouteImport.update({
   id: '/tv-help',
   path: '/tv-help',
@@ -120,6 +126,7 @@ export interface FileRoutesByFullPath {
   '/screens': typeof ScreensRoute
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
+  '/tablet': typeof TabletRoute
   '/tv-help': typeof TvHelpRoute
   '/waiters': typeof WaitersRoute
   '/api/public/sales-sync': typeof ApiPublicSalesSyncRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/screens': typeof ScreensRoute
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
+  '/tablet': typeof TabletRoute
   '/tv-help': typeof TvHelpRoute
   '/waiters': typeof WaitersRoute
   '/api/public/sales-sync': typeof ApiPublicSalesSyncRoute
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/screens': typeof ScreensRoute
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
+  '/tablet': typeof TabletRoute
   '/tv-help': typeof TvHelpRoute
   '/waiters': typeof WaitersRoute
   '/api/public/sales-sync': typeof ApiPublicSalesSyncRoute
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/screens'
     | '/settings'
     | '/stats'
+    | '/tablet'
     | '/tv-help'
     | '/waiters'
     | '/api/public/sales-sync'
@@ -195,6 +205,7 @@ export interface FileRouteTypes {
     | '/screens'
     | '/settings'
     | '/stats'
+    | '/tablet'
     | '/tv-help'
     | '/waiters'
     | '/api/public/sales-sync'
@@ -213,6 +224,7 @@ export interface FileRouteTypes {
     | '/screens'
     | '/settings'
     | '/stats'
+    | '/tablet'
     | '/tv-help'
     | '/waiters'
     | '/api/public/sales-sync'
@@ -232,6 +244,7 @@ export interface RootRouteChildren {
   ScreensRoute: typeof ScreensRoute
   SettingsRoute: typeof SettingsRoute
   StatsRoute: typeof StatsRoute
+  TabletRoute: typeof TabletRoute
   TvHelpRoute: typeof TvHelpRoute
   WaitersRoute: typeof WaitersRoute
   ApiPublicSalesSyncRoute: typeof ApiPublicSalesSyncRoute
@@ -324,6 +337,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tablet': {
+      id: '/tablet'
+      path: '/tablet'
+      fullPath: '/tablet'
+      preLoaderRoute: typeof TabletRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tv-help': {
       id: '/tv-help'
       path: '/tv-help'
@@ -368,6 +388,7 @@ const rootRouteChildren: RootRouteChildren = {
   ScreensRoute: ScreensRoute,
   SettingsRoute: SettingsRoute,
   StatsRoute: StatsRoute,
+  TabletRoute: TabletRoute,
   TvHelpRoute: TvHelpRoute,
   WaitersRoute: WaitersRoute,
   ApiPublicSalesSyncRoute: ApiPublicSalesSyncRoute,

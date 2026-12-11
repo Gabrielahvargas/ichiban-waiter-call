@@ -33,3 +33,5 @@ Hecho:
 - [ ] Probar con botón y parlante reales en Ichiban: medir del toque al sonido
 - [ ] Prueba física: botón de cocinero dos toques → parlante Bluetooth, medir toque→audio
 - [x] Atender con toque directo desde tarjetas rojas: acceso seguro, historial y reconciliación SERVER; 65 pruebas aprobadas y toque/clic/Enter comprobados con avisos simulados; sin publicar.
+- [x] Tablet de mesa (/tablet): grill, panel 3x2, SHOW/FUEGO con luces y audio local, llamada, reset, mesa y colores guardados; 26 pruebas nuevas y recorrido en navegador con avisos simulados; sin publicar.
+- [ ] Probar /tablet en una tablet real vinculada: luces de mesa (escena, fuego, rojo) y audio.

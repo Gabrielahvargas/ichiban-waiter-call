@@ -1,0 +1,595 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { Settings } from "lucide-react";
+import { toast } from "sonner";
+
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { getTabletSetup, sendTabletLights, sendTabletPress } from "@/lib/tablet.functions";
+import { ShowEngine } from "@/modules/music/engine";
+import { hasTrack, localTrackUrl, saveTrack } from "@/modules/music/local-cache";
+import {
+  claimPairingCode,
+  readDeviceSession,
+  storeDeviceSession,
+  type DeviceSession,
+} from "@/modules/screens/api";
+import {
+  runAction,
+  type AudioStatus,
+  type LightEffect,
+  type LightStatus,
+  type MusicActionId,
+  type TabletActionId,
+} from "@/modules/tablet/actions";
+import {
+  COLORS,
+  HOLD_MS,
+  TABLET_TABLES,
+  loadConfig,
+  reduce,
+  saveConfig,
+  defaultConfig,
+  type ColorName,
+} from "@/modules/tablet/state";
+
+const FULL = "fixed inset-0 touch-none select-none overflow-hidden overscroll-none";
+const DRAG_PX = 32;
+
+export function TabletApp() {
+  const [session, setSession] = useState<DeviceSession | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setSession(readDeviceSession());
+    setReady(true);
+  }, []);
+  if (!ready) return null;
+  if (!session)
+    return (
+      <PairForm
+        onPaired={(s) => {
+          storeDeviceSession(s);
+          setSession(s);
+        }}
+      />
+    );
+  return <TabletPanel session={session} onUnpaired={() => setSession(null)} />;
+}
+
+function PairForm({ onPaired }: { onPaired: (s: DeviceSession) => void }) {
+  const { t } = useI18n();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function submit() {
+    if (busy || code.trim().length < 4) return;
+    setBusy(true);
+    setError(false);
+    try {
+      const r = await claimPairingCode(code);
+      if ("error" in r) setError(true);
+      else onPaired(r);
+    } catch {
+      setError(true);
+    }
+    setBusy(false);
+  }
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-background p-6 text-center text-foreground">
+      <h1 className="font-display text-4xl font-bold uppercase">{t("tablet.pairTitle")}</h1>
+      <p className="max-w-md text-lg text-muted-foreground">{t("tablet.pairHint")}</p>
+      <form
+        className="flex flex-col items-center gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <input
+          aria-label={t("tablet.pairTitle")}
+          value={code}
+          onChange={(e) => setCode(e.target.value.toUpperCase().slice(0, 8))}
+          autoCapitalize="characters"
+          autoComplete="off"
+          className="h-16 w-64 rounded-xl border-2 border-border bg-card text-center text-3xl font-bold tracking-[0.3em]"
+        />
+        {error && (
+          <p role="alert" className="text-lg font-semibold text-destructive">
+            {t("tablet.pairError")}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={busy}
+          className="h-16 w-64 rounded-xl bg-primary text-2xl font-bold text-primary-foreground disabled:opacity-60"
+        >
+          {t("tablet.pair")}
+        </button>
+      </form>
+      <LanguageSwitcher />
+    </main>
+  );
+}
+
+type Setup = Awaited<ReturnType<typeof getTabletSetup>>;
+type TrackState = "none" | "downloading" | "ready" | "online";
+
+function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpaired: () => void }) {
+  const { t } = useI18n();
+  const [cfg, dispatch] = useReducer(reduce, undefined, () =>
+    typeof window === "undefined" ? defaultConfig() : loadConfig(window.localStorage),
+  );
+  useEffect(() => saveConfig(window.localStorage, cfg), [cfg]);
+
+  const setupFn = useServerFn(getTabletSetup);
+  const lightsFn = useServerFn(sendTabletLights);
+  const pressFn = useServerFn(sendTabletPress);
+
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [tracks, setTracks] = useState<Record<MusicActionId, TrackState>>({
+    show: "none",
+    fuego: "none",
+  });
+  const [gear, setGear] = useState(false);
+  const [editing, setEditing] = useState<TabletActionId | null>(null);
+  const [lightNote, setLightNote] = useState<LightStatus | null>(null);
+  const [playing, setPlaying] = useState<MusicActionId | null>(null);
+
+  const table = cfg.table;
+  const auth = table ? { screenId: session.screenId, token: session.token, table } : null;
+  const authRef = useRef(auth);
+  authRef.current = auth;
+
+  /* ------------------------------------------------------------ audio */
+  // The one existing engine; the tablet never claims music orders.
+  const engine = useRef<ShowEngine | null>(null);
+  const unlocking = useRef<Promise<boolean> | null>(null);
+  const localUrls = useRef<Partial<Record<MusicActionId, string>>>({});
+  useEffect(() => {
+    engine.current = new ShowEngine();
+    // First touch anywhere unlocks browser audio for later plays.
+    const unlock = () => {
+      unlocking.current ??= engine.current!.unlock();
+    };
+    window.addEventListener("pointerdown", unlock, { capture: true, once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      engine.current?.stop();
+    };
+  }, []);
+
+  const loadSetup = useCallback(async () => {
+    const a = authRef.current;
+    if (!a) return null;
+    try {
+      const s = await setupFn({ data: a });
+      setSetup(s);
+      return s;
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("Unauthorized")) {
+        storeDeviceSession(null);
+        toast.error(t("tablet.unpaired"));
+        onUnpaired();
+      }
+      return null;
+    }
+  }, [setupFn, onUnpaired, t]);
+
+  // Songs of SHOW/FUEGO for this table: download once, then play from the device.
+  useEffect(() => {
+    let alive = true;
+    setSetup(null);
+    localUrls.current = {};
+    setTracks({ show: "none", fuego: "none" });
+    if (!table) return;
+    void (async () => {
+      const s = await loadSetup();
+      if (!s || !alive) return;
+      for (const id of ["show", "fuego"] as const) {
+        const m = s.music[id];
+        if (!m) continue;
+        try {
+          if (!(await hasTrack(m.path))) {
+            if (alive) setTracks((p) => ({ ...p, [id]: "downloading" }));
+            const res = await fetch(m.url);
+            if (!res.ok) throw new Error("download_failed");
+            await saveTrack(m.path, await res.blob());
+          }
+          const url = await localTrackUrl(m.path);
+          if (!alive) return;
+          if (url) localUrls.current[id] = url;
+          setTracks((p) => ({ ...p, [id]: url ? "ready" : "online" }));
+        } catch {
+          if (alive) setTracks((p) => ({ ...p, [id]: "online" }));
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [table, loadSetup]);
+
+  const playAudio = useCallback(
+    async (id: MusicActionId): Promise<AudioStatus> => {
+      const eng = engine.current;
+      const m = setup?.music[id];
+      if (!eng || !m) return "no_track";
+      await unlocking.current;
+      // Not on the device: ask for a fresh short-lived link instead of a stale one.
+      const url = localUrls.current[id] ?? (await loadSetup())?.music[id]?.url;
+      if (!url) return "error";
+      eng.stop();
+      const r = await eng.play({ url, seconds: m.seconds, onEnd: () => setPlaying(null) });
+      if (r === "started") {
+        setPlaying(id);
+        return "started";
+      }
+      return r === "blocked" ? "blocked" : "error";
+    },
+    [setup, loadSetup],
+  );
+
+  const sendLights = useCallback(
+    async (effect: LightEffect): Promise<LightStatus> => {
+      const a = authRef.current;
+      if (!a) return "none";
+      const r = await lightsFn({ data: { ...a, effect } });
+      if (r.quota) toast.warning(t("tablet.lightsQuota"));
+      return r.status;
+    },
+    [lightsFn, t],
+  );
+
+  /* ---------------------------------------------------------- actions */
+  const callKey = useRef<string>("");
+  const fire = useCallback(
+    async (id: TabletActionId) => {
+      if (!authRef.current) {
+        setGear(true);
+        return;
+      }
+      if (id === "free1" || id === "free2") {
+        toast(t("tablet.freeInfo"));
+        return;
+      }
+      if (id === "call") {
+        dispatch({ type: "call" });
+        callKey.current = crypto.randomUUID();
+        try {
+          await pressFn({ data: { ...authRef.current, kind: "call", key: callKey.current } });
+        } catch {
+          dispatch({ type: "attended" });
+          toast.error(t("tablet.callError"));
+        }
+        return;
+      }
+      if (id === "reset") {
+        engine.current?.stop();
+        setPlaying(null);
+        dispatch({ type: "reset" });
+      }
+      const r = await runAction("tablet", id, { lights: sendLights, audio: playAudio });
+      setLightNote(r.lights);
+      if (r.lights === "failed") toast.error(t("tablet.lightsFailed"));
+      if (r.audio === "blocked") toast.warning(t("tablet.audioBlocked"));
+      if (r.audio === "error") toast.error(t("tablet.audioError"));
+    },
+    [pressFn, sendLights, playAudio, t],
+  );
+
+  const attending = useRef(false);
+  async function confirmAttended() {
+    const a = authRef.current;
+    if (!a || attending.current) return;
+    attending.current = true;
+    try {
+      const r = await pressFn({ data: { ...a, kind: "attend", key: crypto.randomUUID() } });
+      if (r.lightWarning) toast.warning(t("live.lightWarning"));
+      dispatch({ type: "attended" });
+    } catch {
+      toast.error(t("tablet.attendError"));
+    } finally {
+      attending.current = false;
+    }
+  }
+
+  /* ------------------------------------------- press / hold / drag */
+  const gesture = useRef<{
+    id: TabletActionId;
+    x: number;
+    y: number;
+    mode: "press" | "drag" | "held";
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const [pressing, setPressing] = useState<TabletActionId | null>(null);
+  const [dragging, setDragging] = useState<TabletActionId | null>(null);
+  const [dropOn, setDropOn] = useState<TabletActionId | null>(null);
+
+  function endGesture() {
+    if (gesture.current) clearTimeout(gesture.current.timer);
+    gesture.current = null;
+    setPressing(null);
+    setDragging(null);
+    setDropOn(null);
+  }
+  function slotAt(x: number, y: number): TabletActionId | null {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-tablet-button]");
+    return (el?.dataset["tabletButton"] as TabletActionId | undefined) ?? null;
+  }
+  function onDown(e: ReactPointerEvent<HTMLButtonElement>, id: TabletActionId) {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    endGesture();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* not supported */
+    }
+    const timer = setTimeout(() => {
+      // Held 4 s: open this button's settings; its action is not fired.
+      if (gesture.current?.mode === "press") {
+        gesture.current.mode = "held";
+        setPressing(null);
+        setEditing(id);
+      }
+    }, HOLD_MS);
+    gesture.current = { id, x: e.clientX, y: e.clientY, mode: "press", timer };
+    setPressing(id);
+  }
+  function onMove(e: ReactPointerEvent<HTMLButtonElement>) {
+    const g = gesture.current;
+    if (!g || g.mode === "held") return;
+    if (g.mode === "press" && Math.hypot(e.clientX - g.x, e.clientY - g.y) > DRAG_PX) {
+      g.mode = "drag";
+      clearTimeout(g.timer);
+      setPressing(null);
+      setDragging(g.id);
+    }
+    if (g.mode === "drag") setDropOn(slotAt(e.clientX, e.clientY));
+  }
+  function onUp(e: ReactPointerEvent<HTMLButtonElement>) {
+    const g = gesture.current;
+    endGesture();
+    if (!g) return;
+    if (g.mode === "press") void fire(g.id);
+    else if (g.mode === "drag") {
+      const onto = slotAt(e.clientX, e.clientY);
+      if (onto && onto !== g.id) dispatch({ type: "move", id: g.id, onto });
+    }
+  }
+
+  const label = (id: TabletActionId) =>
+    id === "free1" || id === "free2" ? t("tablet.free") : t(`tablet.${id}`);
+
+  const lightsLine = !setup
+    ? null
+    : setup.environment !== "production"
+      ? t("tablet.lightsDemo")
+      : setup.lightsDirect
+        ? t("tablet.lightsDirect")
+        : t("tablet.lightsFallback");
+
+  const status = (
+    <p className="pointer-events-none truncate text-base font-semibold" data-testid="tablet-status">
+      {table ? t("tablet.table", { table }) : t("tablet.noTable")} · {t("tablet.origin")}
+      {playing ? ` · ♪ ${label(playing)}` : ""}
+    </p>
+  );
+  const gearButton = (
+    <button
+      type="button"
+      aria-label={t("tablet.settings")}
+      onClick={() => setGear(true)}
+      className="flex size-14 shrink-0 items-center justify-center rounded-full bg-black/40 text-white"
+    >
+      <Settings className="size-8" aria-hidden />
+    </button>
+  );
+
+  return (
+    <main className={cn(FULL, "bg-black text-white")}>
+      {cfg.phase === "grill" && (
+        <div className="absolute inset-0 bg-red-600">
+          <button
+            type="button"
+            data-testid="grill"
+            onClick={() => {
+              void document.documentElement.requestFullscreen?.().catch(() => undefined);
+              dispatch({ type: "grillOn" });
+              if (!table) setGear(true);
+            }}
+            className="flex size-full touch-manipulation flex-col items-center justify-center gap-6 bg-red-600 p-8 text-white"
+          >
+            <span className="pointer-events-none font-display text-[clamp(3rem,11vw,9rem)] font-black uppercase leading-none">
+              {t("tablet.grill")}
+            </span>
+            <span className="pointer-events-none text-[clamp(1rem,2.4vw,1.75rem)] font-semibold opacity-90">
+              {t("tablet.grillHint")}
+            </span>
+          </button>
+          <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 p-3">
+            {status}
+            {gearButton}
+          </div>
+        </div>
+      )}
+
+      {cfg.phase === "calling" && (
+        <button
+          type="button"
+          data-testid="calling"
+          onClick={() => void confirmAttended()}
+          className="absolute inset-0 flex touch-manipulation flex-col items-center justify-center gap-6 bg-red-600 p-8 text-white"
+        >
+          <span className="pointer-events-none font-display text-[clamp(3rem,10vw,8rem)] font-black uppercase leading-none">
+            {t("tablet.calling")}
+          </span>
+          <span className="pointer-events-none text-[clamp(1.1rem,2.6vw,2rem)] font-semibold">
+            {table ? t("tablet.table", { table }) : ""} · {t("tablet.callingHint")}
+          </span>
+        </button>
+      )}
+
+      {cfg.phase === "panel" && (
+        <div className="flex size-full flex-col">
+          <header className="flex items-center justify-between gap-3 px-3 py-2">
+            <div className="min-w-0">
+              {status}
+              {lightsLine && (
+                <p className="truncate text-sm text-white/70" data-testid="tablet-lights">
+                  {lightNote === "failed" ? t("tablet.lightsFailed") : lightsLine}
+                </p>
+              )}
+            </div>
+            {gearButton}
+          </header>
+          <div className="grid min-h-0 flex-1 grid-cols-3 grid-rows-2 gap-3 p-3 pt-0">
+            {cfg.order.map((id) => (
+              <button
+                key={id}
+                type="button"
+                data-tablet-button={id}
+                data-color={cfg.colors[id]}
+                onPointerDown={(e) => onDown(e, id)}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={endGesture}
+                onContextMenu={(e) => e.preventDefault()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    void fire(id);
+                  }
+                }}
+                style={{ backgroundColor: COLORS[cfg.colors[id]] }}
+                className={cn(
+                  "relative flex touch-none items-center justify-center overflow-hidden rounded-3xl p-3 text-white shadow-lg transition-transform",
+                  pressing === id && "scale-[0.97]",
+                  dragging === id && "z-10 scale-95 opacity-60",
+                  dropOn === id && dragging !== id && "ring-8 ring-white",
+                )}
+              >
+                <span className="pointer-events-none text-balance text-center font-display text-[clamp(1.5rem,4.6vw,4.5rem)] font-black uppercase leading-tight">
+                  {label(id)}
+                </span>
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-3 origin-left bg-white/80"
+                  style={{
+                    transform: pressing === id ? "scaleX(1)" : "scaleX(0)",
+                    transition: pressing === id ? `transform ${HOLD_MS}ms linear` : "none",
+                  }}
+                />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {editing && (
+        <Sheet
+          title={t("tablet.buttonSettings", { name: label(editing) })}
+          onClose={() => setEditing(null)}
+          closeLabel={t("tablet.close")}
+        >
+          <p className="text-lg font-semibold">{t("tablet.color")}</p>
+          <div className="grid grid-cols-4 gap-3">
+            {(Object.keys(COLORS) as ColorName[]).map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={c}
+                aria-pressed={cfg.colors[editing] === c}
+                data-swatch={c}
+                onClick={() => dispatch({ type: "setColor", id: editing, color: c })}
+                style={{ backgroundColor: COLORS[c] }}
+                className={cn(
+                  "h-20 rounded-2xl border-4",
+                  cfg.colors[editing] === c ? "border-white" : "border-transparent",
+                )}
+              />
+            ))}
+          </div>
+        </Sheet>
+      )}
+
+      {gear && (
+        <Sheet
+          title={t("tablet.chooseTable")}
+          onClose={() => setGear(false)}
+          closeLabel={t("tablet.close")}
+        >
+          <div className="grid grid-cols-3 gap-3">
+            {TABLET_TABLES.map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={table === n}
+                onClick={() => dispatch({ type: "selectTable", table: n })}
+                className={cn(
+                  "h-20 rounded-2xl border-4 text-3xl font-black",
+                  table === n ? "border-white bg-emerald-600" : "border-white/20 bg-white/10",
+                )}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          {lightsLine && <p className="text-base text-white/80">{lightsLine}</p>}
+          {setup &&
+            (["show", "fuego"] as const).map((id) => (
+              <p key={id} className="truncate text-base text-white/80">
+                ♪ {label(id)}:{" "}
+                {setup.music[id]
+                  ? `${setup.music[id]!.name} · ${setup.music[id]!.seconds} s · ${t(
+                      tracks[id] === "ready"
+                        ? "tablet.audioReady"
+                        : tracks[id] === "downloading"
+                          ? "tablet.audioDownloading"
+                          : "tablet.audioOnline",
+                    )}`
+                  : t("tablet.audioNone")}
+              </p>
+            ))}
+          <p className="text-sm text-white/60">{t("tablet.holdHint")}</p>
+          <LanguageSwitcher />
+        </Sheet>
+      )}
+    </main>
+  );
+}
+
+function Sheet({
+  title,
+  closeLabel,
+  onClose,
+  children,
+}: {
+  title: string;
+  closeLabel: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="absolute inset-0 z-20 flex touch-auto items-center justify-center overflow-y-auto bg-black/80 p-4"
+    >
+      <div className="flex w-full max-w-xl flex-col gap-4 rounded-3xl bg-neutral-900 p-6 text-white">
+        <h2 className="font-display text-3xl font-bold uppercase">{title}</h2>
+        {children}
+        <button
+          type="button"
+          data-testid="sheet-close"
+          onClick={onClose}
+          className="h-16 rounded-2xl bg-white text-2xl font-bold text-black"
+        >
+          {closeLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
