@@ -32,6 +32,7 @@ import {
   type TabletActionId,
 } from "@/modules/tablet/actions";
 import { DEFAULT_SAFETY_COLOR, SAFETY_PRESETS, isHexColor } from "@/modules/tablet/light-state";
+import { builtInLabel, buttonLabel, callScreenTexts } from "@/modules/tablet/labels";
 import {
   COLORS,
   HOLD_MS,
@@ -506,9 +507,8 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     }
   }
 
-  const builtInLabel = (id: TabletActionId) =>
-    id === "free1" || id === "free2" ? t("tablet.free") : t(`tablet.${id}`);
-  const label = (id: TabletActionId) => cfg.labels[id].trim() || builtInLabel(id);
+  const label = (id: TabletActionId) => buttonLabel(t, id, cfg.labels[id]);
+  const callTexts = callScreenTexts(t, table);
 
   const lightsLine = !setup
     ? null
@@ -573,10 +573,10 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
           className="absolute inset-0 flex touch-manipulation flex-col items-center justify-center gap-6 bg-red-600 p-8 text-white"
         >
           <span className="pointer-events-none font-display text-[clamp(3rem,10vw,8rem)] font-black uppercase leading-none">
-            {t("tablet.calling")}
+            {callTexts.title}
           </span>
           <span className="pointer-events-none text-[clamp(1.1rem,2.6vw,2rem)] font-semibold">
-            {table ? t("tablet.table", { table }) : ""} · {t("tablet.callingHint")}
+            {callTexts.hint}
           </span>
         </button>
       )}
@@ -650,7 +650,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
             id="tablet-button-label"
             value={cfg.labels[editing]}
             maxLength={LABEL_MAX}
-            placeholder={builtInLabel(editing)}
+            placeholder={builtInLabel(t, editing)}
             autoComplete="off"
             onChange={(e) => dispatch({ type: "setLabel", id: editing, label: e.target.value })}
             className="h-14 rounded-xl border-2 border-white/30 bg-white px-4 text-2xl font-bold uppercase text-black"

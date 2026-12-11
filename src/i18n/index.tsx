@@ -24,6 +24,21 @@ function resolve(dict: Dictionary, path: Path): string {
 
 export type Translate = (key: Path, vars?: Record<string, string | number>) => string;
 
+/** One text in one language. The provider's `t` is this with the current language. */
+export function translate(
+  language: Language,
+  key: Path,
+  vars?: Record<string, string | number>,
+): string {
+  let text = resolve(dictionaries[language], key);
+  if (vars) {
+    for (const [name, value] of Object.entries(vars)) {
+      text = text.replace(new RegExp(`\\{${name}\\}`, "g"), String(value));
+    }
+  }
+  return text;
+}
+
 interface I18nValue {
   language: Language;
   setLanguage: (lang: Language) => void;
@@ -67,18 +82,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     storeLanguage(lang);
   }, []);
 
-  const t = useCallback<Translate>(
-    (key, vars) => {
-      let text = resolve(dictionaries[language], key);
-      if (vars) {
-        for (const [name, value] of Object.entries(vars)) {
-          text = text.replace(new RegExp(`\\{${name}\\}`, "g"), String(value));
-        }
-      }
-      return text;
-    },
-    [language],
-  );
+  const t = useCallback<Translate>((key, vars) => translate(language, key, vars), [language]);
 
   const value = useMemo<I18nValue>(
     () => ({ language, setLanguage, t, locale: language === "es" ? "es-MX" : "en-US" }),
