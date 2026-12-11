@@ -682,7 +682,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
               <button
                 key={c}
                 type="button"
-                aria-label={c}
+                aria-label={t(`tablet.colorNames.${c}`)}
                 aria-pressed={cfg.colors[editing] === c}
                 data-swatch={c}
                 onClick={() => dispatch({ type: "setColor", id: editing, color: c })}
@@ -801,7 +801,11 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
               </p>
             ))}
           <p className="text-sm text-white/60">{t("tablet.holdHint")}</p>
-          <LanguageSwitcher />
+          <div className="flex items-center justify-between gap-3" data-testid="tablet-language">
+            <p className="text-lg font-semibold">{t("common.language")}</p>
+            {/* Messages already on screen were written in the old language: drop them. */}
+            <LanguageSwitcher size="large" onChange={() => setTableMsg(null)} />
+          </div>
         </Sheet>
       )}
     </main>
