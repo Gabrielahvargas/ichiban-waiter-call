@@ -48,7 +48,7 @@ describe("tablet actions by origin", () => {
     expect(d.audio).not.toHaveBeenCalled();
     expect(playsAudio(origin, id)).toBe(false);
   });
-  it("reset sends the table's safety colour and starts no audio", async () => {
+  it("END TABLE sends the table's safety colour and starts no audio", async () => {
     const d = deps();
     expect(await runAction("tablet", "reset", d)).toEqual({ lights: "sent", audio: "skipped" });
     expect(d.lights.mock.calls).toEqual([["safety"]]);
@@ -96,7 +96,7 @@ describe("tablet state", () => {
     s = reduce(s, { type: "attended" });
     expect(s.phase).toBe("panel");
   });
-  it("reset returns to the grill screen and keeps table, colours and order", () => {
+  it("END TABLE returns to the grill screen and keeps table, colours and order", () => {
     const s = run(
       defaultConfig(),
       { type: "selectTable", table: 500 },

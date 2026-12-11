@@ -15,6 +15,7 @@
 - [x] Endpoint firmado para el gateway (`/api/public/tuya-events`), inactivo hasta configurar el secreto
 
 En progreso:
+- [x] /tablet: FINALIZAR MESA / END TABLE conserva mesa y vuelve a ENCENDER GRILL; Desvincular mesa solo en Configuración. Navegador ES/EN y 123 pruebas aprobadas; sin publicar.
 - [x] Descarga de sonido en el menú: estados claros y control remoto comprobados con MP3 real y avisos simulados, sin publicar.
 - [x] Revisar integración de llamadas; mesa 200 configurada 1/2 y otras mesas conservadas 3/4.
 - [x] Probar llamadas reales controladas de 200 y 500: pantalla pendiente/atendida, historial, duplicados y envío independiente a ambos SERVER; 26 pruebas automáticas aprobadas.

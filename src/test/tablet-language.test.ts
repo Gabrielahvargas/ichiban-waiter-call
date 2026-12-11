@@ -26,12 +26,12 @@ describe("tablet language", () => {
       "LLAMAR A MESERO",
       "FUEGO",
       "LIBRE",
-      "RESET MESA",
+      "FINALIZAR MESA",
     ]);
     expect(before.call.title).toBe("LLAMADA A MESERO");
 
     const after = tabletIn("en");
-    expect(after.buttons).toEqual(["SHOW", "FREE", "CALL WAITER", "FIRE", "FREE", "RESET TABLE"]);
+    expect(after.buttons).toEqual(["SHOW", "FREE", "CALL WAITER", "FIRE", "FREE", "END TABLE"]);
     expect(after.call).toEqual({
       title: "WAITER CALLED",
       hint: "Table 500 · Tap anywhere when the waiter has attended",
@@ -46,7 +46,7 @@ describe("tablet language", () => {
   it("settings, connection, deselect and restore texts exist in both languages", () => {
     const pairs: [string, string, string][] = [
       ["tablet.settings", "Settings", "Configuración"],
-      ["tablet.deselect", "Deselect table", "Deseleccionar mesa"],
+      ["tablet.deselect", "Deselect table", "Desvincular mesa"],
       ["tablet.restore", "Restore original", "Restaurar original"],
       ["tablet.restoring", "Restoring original state…", "Restaurando estado original…"],
       ["tablet.restoredOriginal", "Original state restored.", "Estado original restaurado."],
