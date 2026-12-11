@@ -47,6 +47,7 @@ describe("tablet language", () => {
     const pairs: [string, string, string][] = [
       ["tablet.settings", "Settings", "Configuración"],
       ["tablet.deselect", "Deselect table", "Deseleccionar mesa"],
+      ["tablet.restore", "Restore original", "Restaurar original"],
       ["tablet.restoring", "Restoring original state…", "Restaurando estado original…"],
       ["tablet.restoredOriginal", "Original state restored.", "Estado original restaurado."],
     ];

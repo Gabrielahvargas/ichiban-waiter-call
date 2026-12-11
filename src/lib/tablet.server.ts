@@ -222,19 +222,24 @@ export async function tabletClaim(data: TabletAuth): Promise<ClaimResult> {
 }
 
 export type ReleaseResult =
-  | { status: "released"; restored: "original" | "white" | "not_configured" | "demo" | "none" }
+  | {
+      status: "released" | "restored";
+      restored: "original" | "white" | "not_configured" | "demo" | "none";
+    }
   | { status: "not_owner" }
   | { status: "restore_failed"; quota: boolean };
 
 /**
  * Deselects the table: first puts the lights back, and only when they answer
  * removes the assignment. A tablet that does not hold the table restores nothing.
+ * With `keep`, it is the RESTORE button: same restore, the table stays held and
+ * its saved original state is kept for later.
  */
-export async function tabletRelease(data: TabletAuth): Promise<ReleaseResult> {
+export async function tabletRelease(data: TabletAuth, keep = false): Promise<ReleaseResult> {
   const environment = await verify(data);
   const db = await admin();
   const claim = await readClaim(environment, data.table);
-  if (!claim) return { status: "released", restored: "none" };
+  if (!claim) return keep ? { status: "not_owner" } : { status: "released", restored: "none" };
   if (claim.screen_id !== data.screenId) return { status: "not_owner" };
   // Stay alive while restoring so no other tablet can take the table midway.
   await db
@@ -266,6 +271,7 @@ export async function tabletRelease(data: TabletAuth): Promise<ReleaseResult> {
       return { status: "restore_failed", quota: isQuota(err) };
     }
   }
+  if (keep) return { status: "restored", restored };
   await db
     .from("tablet_table_claims")
     .delete()

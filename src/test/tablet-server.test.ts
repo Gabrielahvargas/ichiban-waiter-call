@@ -270,6 +270,19 @@ describe("deselecting a table", () => {
     expect(m.restore).toHaveBeenCalledWith(ORIGINAL);
     expect(claims()).toEqual([]);
   });
+  it("RESTORE puts the original state back and keeps the table and its saved state", async () => {
+    hold(A);
+    expect(await tabletRelease(auth, true)).toEqual({ status: "restored", restored: "original" });
+    expect(m.restore).toHaveBeenCalledWith(ORIGINAL);
+    expect(claimOf()).toMatchObject({ screen_id: A, active: true, original_state: ORIGINAL });
+  });
+  it("RESTORE is refused to a tablet that does not hold the table", async () => {
+    hold(B);
+    expect(await tabletRelease(auth, true)).toEqual({ status: "not_owner" });
+    db["tablet_table_claims"] = [];
+    expect(await tabletRelease(auth, true)).toEqual({ status: "not_owner" });
+    expect(m.restore).not.toHaveBeenCalled();
+  });
   it("keeps the table when the restore fails", async () => {
     hold(A);
     m.restore.mockRejectedValue(new Error("2001 device is offline"));

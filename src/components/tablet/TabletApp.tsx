@@ -11,6 +11,7 @@ import {
   claimTabletTable,
   getTabletSetup,
   releaseTabletTable,
+  restoreTabletLights,
   saveTabletSafetyColor,
   sendTabletLights,
   sendTabletPress,
@@ -138,6 +139,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
   const pressFn = useServerFn(sendTabletPress);
   const claimFn = useServerFn(claimTabletTable);
   const releaseFn = useServerFn(releaseTabletTable);
+  const restoreFn = useServerFn(restoreTabletLights);
   const safetyFn = useServerFn(saveTabletSafetyColor);
 
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -329,20 +331,23 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     }
   }
 
-  async function deselectTable() {
+  /** RESTORE puts the lights back and keeps the table; DESELECT also frees the table. */
+  async function restoreTable(keep: boolean) {
     const a = authRef.current;
     if (!a || tableBusy !== null) return;
     setTableBusy("release");
     setTableMsg(null);
     try {
-      const r = await releaseFn({ data: a });
-      if (r.status === "released") {
-        engine.current?.stop();
-        setPlaying(null);
-        dispatch({ type: "clearTable" });
+      const r = await (keep ? restoreFn : releaseFn)({ data: a });
+      if (r.status === "released" || r.status === "restored") {
+        if (r.status === "released") {
+          engine.current?.stop();
+          setPlaying(null);
+          dispatch({ type: "clearTable" });
+        }
         setTableMsg({
           bad: false,
-          text: `${t("tablet.released", { table: a.table })} ${
+          text: `${r.status === "released" ? t("tablet.released", { table: a.table }) : ""} ${
             r.restored === "original"
               ? t("tablet.restoredOriginal")
               : r.restored === "white"
@@ -358,7 +363,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
         // The lights did not go back: the table stays selected.
         setTableMsg({
           bad: true,
-          text: `${t("tablet.restoreFailed", { table: a.table })}${r.quota ? ` ${t("tablet.lightsQuota")}` : ""}`,
+          text: `${t("tablet.restoreFailed", { table: a.table })}${"quota" in r && r.quota ? ` ${t("tablet.lightsQuota")}` : ""}`,
         });
       }
     } catch (e) {
@@ -743,6 +748,27 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
           )}
           {table && (
             <>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  data-testid="restore"
+                  disabled={tableBusy !== null}
+                  onClick={() => void restoreTable(true)}
+                  className="h-16 rounded-2xl border-4 border-white/40 bg-white/10 px-2 text-xl font-bold uppercase disabled:opacity-50"
+                >
+                  {t("tablet.restore")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="deselect"
+                  disabled={tableBusy !== null}
+                  onClick={() => void restoreTable(false)}
+                  className="h-16 rounded-2xl border-4 border-white/40 bg-white/10 px-2 text-xl font-bold uppercase disabled:opacity-50"
+                >
+                  {t("tablet.deselect")}
+                </button>
+              </div>
+              <p className="text-sm text-white/70">{t("tablet.deselectHint")}</p>
               <p className="text-lg font-semibold">{t("tablet.safetyColor", { table })}</p>
               <p className="text-sm text-white/70">{t("tablet.safetyHint")}</p>
               <div className="grid grid-cols-4 gap-3">
@@ -772,16 +798,6 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
                 />
                 {t("tablet.safetyCustom")}
               </label>
-              <button
-                type="button"
-                data-testid="deselect"
-                disabled={tableBusy !== null}
-                onClick={() => void deselectTable()}
-                className="h-16 rounded-2xl border-4 border-white/40 bg-white/10 text-xl font-bold uppercase disabled:opacity-50"
-              >
-                {t("tablet.deselect")}
-              </button>
-              <p className="text-sm text-white/70">{t("tablet.deselectHint")}</p>
             </>
           )}
           {lightsLine && <p className="text-base text-white/80">{lightsLine}</p>}

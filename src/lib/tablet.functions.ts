@@ -48,3 +48,10 @@ export const saveTabletSafetyColor = createServerFn({ method: "POST" })
     const { tabletSafetyColor } = await import("./tablet.server");
     return tabletSafetyColor(data);
   });
+
+export const restoreTabletLights = createServerFn({ method: "POST" })
+  .inputValidator(auth)
+  .handler(async ({ data }) => {
+    const { tabletRelease } = await import("./tablet.server");
+    return tabletRelease(data, true);
+  });
