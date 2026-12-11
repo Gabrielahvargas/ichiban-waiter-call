@@ -26,7 +26,19 @@ export interface TabletConfig {
   phase: Phase;
   order: TabletActionId[];
   colors: Record<TabletActionId, ColorName>;
+  /** Custom button text; empty means the built-in name. */
+  labels: Record<TabletActionId, string>;
 }
+
+export const LABEL_MAX = 24;
+const noLabels = (): Record<TabletActionId, string> => ({
+  show: "",
+  free1: "",
+  call: "",
+  fuego: "",
+  free2: "",
+  reset: "",
+});
 
 export const DEFAULT_COLORS: Record<TabletActionId, ColorName> = {
   show: "red",
@@ -38,7 +50,13 @@ export const DEFAULT_COLORS: Record<TabletActionId, ColorName> = {
 };
 
 export function defaultConfig(): TabletConfig {
-  return { table: null, phase: "grill", order: [...ACTION_IDS], colors: { ...DEFAULT_COLORS } };
+  return {
+    table: null,
+    phase: "grill",
+    order: [...ACTION_IDS],
+    colors: { ...DEFAULT_COLORS },
+    labels: noLabels(),
+  };
 }
 
 export const isTabletTable = (n: unknown): n is number =>
@@ -62,12 +80,19 @@ export function parseConfig(raw: unknown): TabletConfig {
       const c = (r.colors as Record<string, unknown>)[id];
       if (typeof c === "string" && c in COLORS) base.colors[id] = c as ColorName;
     }
+  if (r.labels && typeof r.labels === "object")
+    for (const id of ACTION_IDS) {
+      const l = (r.labels as Record<string, unknown>)[id];
+      if (typeof l === "string") base.labels[id] = l.trim().slice(0, LABEL_MAX);
+    }
   return base;
 }
 
 export type TabletEvent =
   | { type: "grillOn" }
   | { type: "selectTable"; table: number }
+  | { type: "clearTable" }
+  | { type: "setLabel"; id: TabletActionId; label: string }
   | { type: "call" }
   | { type: "attended" }
   | { type: "reset" }
@@ -80,6 +105,12 @@ export function reduce(s: TabletConfig, e: TabletEvent): TabletConfig {
       return s.phase === "grill" ? { ...s, phase: "panel" } : s;
     case "selectTable":
       return isTabletTable(e.table) ? { ...s, table: e.table } : s;
+    case "clearTable":
+      // Deselected: no table, back to the start; buttons keep their settings.
+      return { ...s, table: null, phase: "grill" };
+    case "setLabel":
+      // Typed live: keep inner and trailing spaces while the host is still writing.
+      return { ...s, labels: { ...s.labels, [e.id]: e.label.trimStart().slice(0, LABEL_MAX) } };
     case "call":
       return s.phase === "panel" ? { ...s, phase: "calling" } : s;
     case "attended":

@@ -21,6 +21,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           pin_hash: string
@@ -42,6 +43,7 @@ export type Database = {
           screen_id: string | null
           success: boolean
         }
+        ComputedFields: never
         Insert: {
           attempted_at?: string
           id?: string
@@ -81,6 +83,7 @@ export type Database = {
           updated_at: string
           wait_threshold_seconds: number
         }
+        ComputedFields: never
         Insert: {
           attended_card_seconds?: number
           custom_sound_url?: string | null
@@ -139,6 +142,7 @@ export type Database = {
           id: string
           table_number: number
         }
+        ComputedFields: never
         Insert: {
           bulb_code: string
           created_at?: string
@@ -177,6 +181,7 @@ export type Database = {
           source: string
           table_number: number
         }
+        ComputedFields: never
         Insert: {
           button: number
           call_id?: string | null
@@ -222,6 +227,7 @@ export type Database = {
           status: Database["public"]["Enums"]["call_status"]
           table_number: number
         }
+        ComputedFields: never
         Insert: {
           assigned_waiter_id?: string | null
           assigned_waiter_name?: string | null
@@ -276,9 +282,11 @@ export type Database = {
           gateway_external_id: string | null
           id: string
           light_group_id: string | null
+          safety_color: string
           table_number: number
           tuya_cursor_ms: number | null
         }
+        ComputedFields: never
         Insert: {
           alert_bulb_code: string
           attend_button?: number
@@ -290,6 +298,7 @@ export type Database = {
           gateway_external_id?: string | null
           id?: string
           light_group_id?: string | null
+          safety_color?: string
           table_number: number
           tuya_cursor_ms?: number | null
         }
@@ -304,6 +313,7 @@ export type Database = {
           gateway_external_id?: string | null
           id?: string
           light_group_id?: string | null
+          safety_color?: string
           table_number?: number
           tuya_cursor_ms?: number | null
         }
@@ -324,6 +334,7 @@ export type Database = {
           table_numbers: number[] | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           device_token_hash?: string | null
@@ -366,6 +377,7 @@ export type Database = {
           id: string
           target: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           bulb_code?: string | null
@@ -413,6 +425,7 @@ export type Database = {
           track_name: string | null
           track_path: string
         }
+        ComputedFields: never
         Insert: {
           button?: number | null
           button_event_id: string
@@ -492,6 +505,7 @@ export type Database = {
           screen_id: string | null
           table_number: number | null
         }
+        ComputedFields: never
         Insert: {
           at?: string
           button_event_id?: string | null
@@ -542,6 +556,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           button: number
           created_at?: string
@@ -612,6 +627,7 @@ export type Database = {
           track_name: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           audio_state?: string
           screen_id: string
@@ -647,6 +663,7 @@ export type Database = {
           size_bytes: number | null
           storage_path: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -677,6 +694,7 @@ export type Database = {
           id: string
           language: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string | null
@@ -702,6 +720,7 @@ export type Database = {
           priority: number
           target: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -725,6 +744,7 @@ export type Database = {
           id: string
           token: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           token?: string
@@ -751,6 +771,7 @@ export type Database = {
           waiter_external_id: string | null
           waiter_name: string | null
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           created_at?: string
@@ -794,6 +815,7 @@ export type Database = {
           status: string
           trigger: string
         }
+        ComputedFields: never
         Insert: {
           environment?: Database["public"]["Enums"]["app_env"]
           error?: string | null
@@ -829,6 +851,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           consecutive_failures?: number
           cursor?: string | null
@@ -864,6 +887,7 @@ export type Database = {
           updated_at: string
           waiter_id: string | null
         }
+        ComputedFields: never
         Insert: {
           environment?: Database["public"]["Enums"]["app_env"]
           external_id: string
@@ -897,6 +921,7 @@ export type Database = {
           screen_id: string
           token_hash: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at: string
@@ -926,6 +951,7 @@ export type Database = {
           stop_at: string | null
           stopped_at: string | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           started_at?: string
@@ -940,6 +966,45 @@ export type Database = {
         }
         Relationships: []
       }
+      tablet_table_claims: {
+        Row: {
+          active: boolean
+          claimed_at: string
+          environment: Database["public"]["Enums"]["app_env"]
+          last_seen_at: string
+          original_state: Json | null
+          screen_id: string
+          table_number: number
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          claimed_at?: string
+          environment: Database["public"]["Enums"]["app_env"]
+          last_seen_at?: string
+          original_state?: Json | null
+          screen_id: string
+          table_number: number
+        }
+        Update: {
+          active?: boolean
+          claimed_at?: string
+          environment?: Database["public"]["Enums"]["app_env"]
+          last_seen_at?: string
+          original_state?: Json | null
+          screen_id?: string
+          table_number?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tablet_table_claims_screen_id_fkey"
+            columns: ["screen_id"]
+            isOneToOne: false
+            referencedRelation: "display_screens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tuya_event_log: {
         Row: {
           button: number | null
@@ -953,6 +1018,7 @@ export type Database = {
           source: string
           table_number: number | null
         }
+        ComputedFields: never
         Insert: {
           button?: number | null
           click_type?: string | null
@@ -985,6 +1051,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -1010,6 +1077,7 @@ export type Database = {
           updated_at: string
           waiter_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -1053,6 +1121,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           code?: string | null
@@ -1084,7 +1153,10 @@ export type Database = {
         }
         Returns: Json
       }
-      admin_pin_configured: { Args: never; Returns: boolean }
+      admin_pin_configured: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       admin_regenerate_pairing_code: {
         Args: { p_screen_id: string }
         Returns: Json
@@ -1107,7 +1179,10 @@ export type Database = {
           shift: Database["public"]["Enums"]["app_shift"]
         }[]
       }
-      generate_pairing_code: { Args: never; Returns: string }
+      generate_pairing_code: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -1213,7 +1288,10 @@ export type Database = {
         }
         Returns: Json
       }
-      trigger_sales_sync: { Args: never; Returns: undefined }
+      trigger_sales_sync: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
     }
     Enums: {
       app_env: "production" | "demo"

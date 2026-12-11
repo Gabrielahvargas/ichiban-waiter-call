@@ -78,6 +78,13 @@
       "when": 1795982157559,
       "tag": "0010_show_music_private_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797027651209,
+      "tag": "0011_tablet_table_claims",
+      "breakpoints": true
     }
   ]
 }

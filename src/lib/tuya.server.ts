@@ -8,6 +8,12 @@
  * never reach the browser.
  */
 import { createHash, createHmac } from "crypto";
+import {
+  STATE_CODES,
+  restoreCommands,
+  type GroupLightState,
+  type LightStatusEntry,
+} from "@/modules/tablet/light-state";
 
 const REGION_BASE: Record<string, string> = {
   us: "https://openapi.tuyaus.com",
@@ -104,17 +110,15 @@ export async function findLightsByName(name: string): Promise<{ id: string; name
   let lastId = "";
   for (let page = 0; page < 20; page++) {
     const path = `/v2.0/cloud/thing/device?page_size=20${lastId ? `&last_id=${lastId}` : ""}`;
-    const res = await tuyaRequest<{ id: string; name: string; customName?: string; category: string }[]>(
-      "GET",
-      path,
-      null,
-      token,
-    );
+    const res = await tuyaRequest<
+      { id: string; name: string; customName?: string; category: string }[]
+    >("GET", path, null, token);
     const rows = res.success && Array.isArray(res.result) ? res.result : [];
     // `customName` is the name given in Smart Life; `name` is the factory name.
     for (const d of rows) {
       const shown = (d.customName || d.name || "").trim();
-      if (LIGHT_CATEGORIES.has(d.category) && norm(shown) === wanted) found.push({ id: d.id, name: shown });
+      if (LIGHT_CATEGORIES.has(d.category) && norm(shown) === wanted)
+        found.push({ id: d.id, name: shown });
     }
     if (rows.length < 20) break;
     const lastRow = rows[rows.length - 1];
@@ -137,8 +141,14 @@ export async function getDeviceFunctionCodes(deviceId: string): Promise<string[]
 
 async function sendCommands(deviceId: string, commands: { code: string; value: unknown }[]) {
   const token = await getToken();
-  const res = await tuyaRequest<boolean>("POST", `/v1.0/devices/${deviceId}/commands`, { commands }, token);
-  if (!res.success) throw new Error(`tuya_command_failed: ${res.code ?? "unknown"} ${res.msg ?? "unknown"}`);
+  const res = await tuyaRequest<boolean>(
+    "POST",
+    `/v1.0/devices/${deviceId}/commands`,
+    { commands },
+    token,
+  );
+  if (!res.success)
+    throw new Error(`tuya_command_failed: ${res.code ?? "unknown"} ${res.msg ?? "unknown"}`);
 }
 
 /** Colour codes differ per product; pick the ones this bulb actually exposes. */
@@ -147,7 +157,11 @@ function pickCodes(available: string[]) {
   return {
     workMode: has("work_mode") ? "work_mode" : null,
     colour: has("colour_data_v2") ? "colour_data_v2" : has("colour_data") ? "colour_data" : null,
-    bright: has("bright_value_v2") ? "bright_value_v2" : has("bright_value") ? "bright_value" : null,
+    bright: has("bright_value_v2")
+      ? "bright_value_v2"
+      : has("bright_value")
+        ? "bright_value"
+        : null,
     switchLed: has("switch_led") ? "switch_led" : null,
   };
 }
@@ -157,12 +171,7 @@ function pickCodes(available: string[]) {
  * Tuya has no cloud command endpoint for groups, so the command goes to the
  * group's virtual device (dev_id), which fans it out to every bulb.
  */
-/** Sends the commands to EVERY bulb in the Tuya group (the group's dev_id is only one member). */
-async function sendGroupCommands(
-  groupId: string,
-  commands: { code: string; value: unknown }[],
-): Promise<void> {
-  const token = await getToken();
+async function groupMembers(groupId: string, token: string): Promise<string[]> {
   const members = await tuyaRequest<{ data_list?: { dev_id: string }[] }>(
     "GET",
     `/v2.0/cloud/thing/group/${groupId}/devices?page_no=1&page_size=50`,
@@ -173,9 +182,22 @@ async function sendGroupCommands(
   if (!members.success || devIds.length === 0) {
     throw new Error(`tuya_group_not_found: ${members.msg ?? "unknown"}`);
   }
+  return devIds;
+}
+
+/** One command list per bulb; throws naming every bulb that did not accept it. */
+async function sendToDevices(
+  token: string,
+  jobs: { devId: string; commands: { code: string; value: unknown }[] }[],
+): Promise<void> {
   const results = await Promise.allSettled(
-    devIds.map((devId) =>
-      tuyaRequest<boolean>("POST", `/v1.0/devices/${devId}/commands`, { commands }, token),
+    jobs.map((j) =>
+      tuyaRequest<boolean>(
+        "POST",
+        `/v1.0/devices/${j.devId}/commands`,
+        { commands: j.commands },
+        token,
+      ),
     ),
   );
   const failed = results
@@ -183,16 +205,33 @@ async function sendGroupCommands(
       if (r.status === "fulfilled" && r.value.success) return null;
       const reason =
         r.status === "rejected"
-          ? r.reason instanceof Error ? r.reason.message : "unknown"
+          ? r.reason instanceof Error
+            ? r.reason.message
+            : "unknown"
           : r.value.code === 60001001
             ? "quota"
             : `${r.value.code ?? ""} ${r.value.msg ?? "unknown"}`.trim();
-      return `${devIds[i]}=${reason}`;
+      return `${jobs[i]?.devId}=${reason}`;
     })
     .filter(Boolean);
   if (failed.length) {
-    throw new Error(`tuya_group_command_failed: ${failed.length}/${devIds.length} bulbs [${failed.join(", ")}]`);
+    throw new Error(
+      `tuya_group_command_failed: ${failed.length}/${jobs.length} bulbs [${failed.join(", ")}]`,
+    );
   }
+}
+
+/** Sends the commands to EVERY bulb in the Tuya group (the group's dev_id is only one member). */
+async function sendGroupCommands(
+  groupId: string,
+  commands: { code: string; value: unknown }[],
+): Promise<void> {
+  const token = await getToken();
+  const devIds = await groupMembers(groupId, token);
+  await sendToDevices(
+    token,
+    devIds.map((devId) => ({ devId, commands })),
+  );
 }
 
 export async function setGroupScene(groupId: string): Promise<void> {
@@ -250,9 +289,16 @@ export async function setSharedLight(deviceId: string, state: SharedLightState):
 }
 
 /** Read-only: what the SERVER bulb is really showing now, from its reported status. */
-export async function getSharedLightActual(deviceId: string): Promise<SharedLightState | "off" | "unknown"> {
+export async function getSharedLightActual(
+  deviceId: string,
+): Promise<SharedLightState | "off" | "unknown"> {
   const token = await getToken();
-  const res = await tuyaRequest<{ code: string; value: unknown }[]>("GET", `/v1.0/devices/${deviceId}/status`, null, token);
+  const res = await tuyaRequest<{ code: string; value: unknown }[]>(
+    "GET",
+    `/v1.0/devices/${deviceId}/status`,
+    null,
+    token,
+  );
   if (!res.success || !Array.isArray(res.result)) return "unknown";
   const v = (c: string) => res.result!.find((s) => s.code === c)?.value;
   if (v("switch_led") === false) return "off";
@@ -266,10 +312,48 @@ export async function getSharedLightActual(deviceId: string): Promise<SharedLigh
  * Solid colour on every bulb of a table's group (hue 0 = red). Used by the
  * table tablet; assumes the bulbs expose colour_data_v2 like the SERVER bulbs.
  */
-export async function setGroupColour(groupId: string, hue: number): Promise<void> {
+export async function setGroupHsv(
+  groupId: string,
+  hsv: { h: number; s: number; v: number },
+): Promise<void> {
   await sendGroupCommands(groupId, [
     { code: "switch_led", value: true },
     { code: "work_mode", value: "colour" },
-    { code: "colour_data_v2", value: { h: hue, s: 1000, v: 1000 } },
+    { code: "colour_data_v2", value: hsv },
   ]);
+}
+
+export async function setGroupColour(groupId: string, hue: number): Promise<void> {
+  await setGroupHsv(groupId, { h: hue, s: 1000, v: 1000 });
+}
+
+/** Read-only: what every bulb of the group reports now, so it can be put back later. */
+export async function getGroupState(groupId: string): Promise<GroupLightState> {
+  const token = await getToken();
+  const devIds = await groupMembers(groupId, token);
+  const keep = new Set<string>(STATE_CODES);
+  const devices = await Promise.all(
+    devIds.map(async (id) => {
+      const res = await tuyaRequest<LightStatusEntry[]>(
+        "GET",
+        `/v1.0/devices/${id}/status`,
+        null,
+        token,
+      );
+      if (!res.success || !Array.isArray(res.result)) {
+        throw new Error(`tuya_status_failed: ${id} ${res.msg ?? "unknown"}`);
+      }
+      return { id, status: res.result.filter((s) => keep.has(s.code)) };
+    }),
+  );
+  return { devices };
+}
+
+/** Sends each bulb its own saved state. Fails when any bulb has nothing to restore or rejects it. */
+export async function restoreGroupState(state: GroupLightState): Promise<void> {
+  const jobs = state.devices.map((d) => ({ devId: d.id, commands: restoreCommands(d.status) }));
+  if (jobs.length === 0 || jobs.some((j) => j.commands.length === 0)) {
+    throw new Error("tuya_no_restorable_state");
+  }
+  await sendToDevices(await getToken(), jobs);
 }

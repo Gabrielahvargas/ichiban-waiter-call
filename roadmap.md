@@ -34,4 +34,6 @@ Hecho:
 - [ ] Prueba física: botón de cocinero dos toques → parlante Bluetooth, medir toque→audio
 - [x] Atender con toque directo desde tarjetas rojas: acceso seguro, historial y reconciliación SERVER; 65 pruebas aprobadas y toque/clic/Enter comprobados con avisos simulados; sin publicar.
 - [x] Tablet de mesa (/tablet): grill, panel 3x2, SHOW/FUEGO con luces y audio local, llamada, reset, mesa y colores guardados; 26 pruebas nuevas y recorrido en navegador con avisos simulados; sin publicar.
-- [ ] Probar /tablet en una tablet real vinculada: luces de mesa (escena, fuego, rojo) y audio.
+- [x] /tablet v2: mesa exclusiva por tablet, color de seguridad por mesa, guardar/restaurar estado original, Deseleccionar mesa, texto y posición de botones; tabla aplicada a la base; sin publicar.
+- [ ] Probar /tablet en una tablet real vinculada: leer y restaurar el estado real de los focos, color de seguridad, escena, fuego y audio.
+- [ ] Dueño: confirmar si los botones físicos deben seguir creando música en la TV (reglas de «Música por función») ahora que la tablet reproduce la suya.

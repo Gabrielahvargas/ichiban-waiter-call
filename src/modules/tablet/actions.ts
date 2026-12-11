@@ -9,7 +9,7 @@ import type { MusicButton, MusicGesture } from "@/modules/music/targets";
 export type ActionOrigin = "tablet" | "physical" | "tuya";
 export const ACTION_IDS = ["show", "free1", "call", "fuego", "free2", "reset"] as const;
 export type TabletActionId = (typeof ACTION_IDS)[number];
-export type LightEffect = "scene" | "fire" | "red";
+export type LightEffect = "scene" | "fire" | "safety";
 export type MusicActionId = "show" | "fuego";
 
 export interface ActionSpec {
@@ -23,7 +23,8 @@ export const ACTIONS: Record<TabletActionId, ActionSpec> = {
   show: { light: "scene", music: { button: 1, gesture: "double_click" } },
   // FUEGO = cook button, one tap: solid fire colour on the table's light group.
   fuego: { light: "fire", music: { button: 1, gesture: "single_click" } },
-  reset: { light: "red", music: null },
+  // RESET = the safety colour configured for the table.
+  reset: { light: "safety", music: null },
   call: { light: null, music: null },
   free1: { light: null, music: null },
   free2: { light: null, music: null },
@@ -35,7 +36,7 @@ export function playsAudio(origin: ActionOrigin, id: TabletActionId): boolean {
   return origin === "tablet" && ACTIONS[id].music !== null;
 }
 
-export type LightStatus = "sent" | "not_configured" | "failed" | "demo" | "none";
+export type LightStatus = "sent" | "not_configured" | "failed" | "demo" | "none" | "not_owner";
 export type AudioStatus = "started" | "no_track" | "blocked" | "error" | "skipped";
 
 export interface ActionDeps {

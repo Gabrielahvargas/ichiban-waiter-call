@@ -7,7 +7,14 @@ import { toast } from "sonner";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { getTabletSetup, sendTabletLights, sendTabletPress } from "@/lib/tablet.functions";
+import {
+  claimTabletTable,
+  getTabletSetup,
+  releaseTabletTable,
+  saveTabletSafetyColor,
+  sendTabletLights,
+  sendTabletPress,
+} from "@/lib/tablet.functions";
 import { ShowEngine } from "@/modules/music/engine";
 import { hasTrack, localTrackUrl, saveTrack } from "@/modules/music/local-cache";
 import {
@@ -24,9 +31,11 @@ import {
   type MusicActionId,
   type TabletActionId,
 } from "@/modules/tablet/actions";
+import { DEFAULT_SAFETY_COLOR, SAFETY_PRESETS, isHexColor } from "@/modules/tablet/light-state";
 import {
   COLORS,
   HOLD_MS,
+  LABEL_MAX,
   TABLET_TABLES,
   loadConfig,
   reduce,
@@ -126,6 +135,9 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
   const setupFn = useServerFn(getTabletSetup);
   const lightsFn = useServerFn(sendTabletLights);
   const pressFn = useServerFn(sendTabletPress);
+  const claimFn = useServerFn(claimTabletTable);
+  const releaseFn = useServerFn(releaseTabletTable);
+  const safetyFn = useServerFn(saveTabletSafetyColor);
 
   const [setup, setSetup] = useState<Setup | null>(null);
   const [tracks, setTracks] = useState<Record<MusicActionId, TrackState>>({
@@ -136,6 +148,9 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
   const [editing, setEditing] = useState<TabletActionId | null>(null);
   const [lightNote, setLightNote] = useState<LightStatus | null>(null);
   const [playing, setPlaying] = useState<MusicActionId | null>(null);
+  const [tableBusy, setTableBusy] = useState<number | "release" | null>(null);
+  const [tableMsg, setTableMsg] = useState<{ bad: boolean; text: string } | null>(null);
+  const [safety, setSafety] = useState<string>(DEFAULT_SAFETY_COLOR);
 
   const table = cfg.table;
   const auth = table ? { screenId: session.screenId, token: session.token, table } : null;
@@ -160,22 +175,50 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     };
   }, []);
 
+  const unpairedCheck = useCallback(
+    (e: unknown) => {
+      if (!(e instanceof Error && e.message.includes("Unauthorized"))) return false;
+      storeDeviceSession(null);
+      toast.error(t("tablet.unpaired"));
+      onUnpaired();
+      return true;
+    },
+    [onUnpaired, t],
+  );
+  /** The table is no longer held by this tablet: stop using it. */
+  const tableLost = useCallback(() => {
+    engine.current?.stop();
+    setPlaying(null);
+    dispatch({ type: "clearTable" });
+    setTableMsg({ bad: true, text: t("tablet.tableLost") });
+    setGear(true);
+    toast.error(t("tablet.tableLost"));
+  }, [t]);
+
   const loadSetup = useCallback(async () => {
     const a = authRef.current;
     if (!a) return null;
     try {
       const s = await setupFn({ data: a });
+      if (!s.held) {
+        tableLost();
+        return null;
+      }
       setSetup(s);
+      setSafety(s.safetyColor);
       return s;
     } catch (e) {
-      if (e instanceof Error && e.message.includes("Unauthorized")) {
-        storeDeviceSession(null);
-        toast.error(t("tablet.unpaired"));
-        onUnpaired();
-      }
+      unpairedCheck(e);
       return null;
     }
-  }, [setupFn, onUnpaired, t]);
+  }, [setupFn, unpairedCheck, tableLost]);
+
+  // Keeps the table held while this tablet is on.
+  useEffect(() => {
+    if (!table) return;
+    const timer = setInterval(() => void loadSetup(), 4 * 60_000);
+    return () => clearInterval(timer);
+  }, [table, loadSetup]);
 
   // Songs of SHOW/FUEGO for this table: download once, then play from the device.
   useEffect(() => {
@@ -237,10 +280,110 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
       if (!a) return "none";
       const r = await lightsFn({ data: { ...a, effect } });
       if (r.quota) toast.warning(t("tablet.lightsQuota"));
+      if (r.status === "not_owner") tableLost();
       return r.status;
     },
-    [lightsFn, t],
+    [lightsFn, t, tableLost],
   );
+
+  /* ------------------------------------------------------------ table */
+  async function pickTable(n: number) {
+    if (tableBusy !== null || n === table) return;
+    if (table) {
+      setTableMsg({ bad: true, text: t("tablet.deselectFirst", { table }) });
+      return;
+    }
+    setTableBusy(n);
+    setTableMsg(null);
+    try {
+      const r = await claimFn({
+        data: { screenId: session.screenId, token: session.token, table: n },
+      });
+      if (r.status === "connected") {
+        setSafety(r.safetyColor);
+        dispatch({ type: "selectTable", table: n });
+        const note =
+          r.lights === "not_configured"
+            ? t("tablet.connectedNoLights")
+            : r.lights === "demo"
+              ? t("tablet.lightsDemo")
+              : r.originalSaved
+                ? t("tablet.originalSaved")
+                : t("tablet.originalNotSaved");
+        setTableMsg({ bad: false, text: `${t("tablet.connected", { table: n })} ${note}` });
+      } else if (r.status === "conflict") {
+        setTableMsg({ bad: true, text: t("tablet.conflict", { table: n }) });
+      } else if (r.status === "has_other") {
+        setTableMsg({ bad: true, text: t("tablet.hasOther", { table: r.table }) });
+      } else {
+        setTableMsg({
+          bad: true,
+          text: `${t("tablet.connectFailed", { table: n })}${r.quota ? ` ${t("tablet.lightsQuota")}` : ""}`,
+        });
+      }
+    } catch (e) {
+      if (!unpairedCheck(e)) setTableMsg({ bad: true, text: t("tablet.connectError") });
+    } finally {
+      setTableBusy(null);
+    }
+  }
+
+  async function deselectTable() {
+    const a = authRef.current;
+    if (!a || tableBusy !== null) return;
+    setTableBusy("release");
+    setTableMsg(null);
+    try {
+      const r = await releaseFn({ data: a });
+      if (r.status === "released") {
+        engine.current?.stop();
+        setPlaying(null);
+        dispatch({ type: "clearTable" });
+        setTableMsg({
+          bad: false,
+          text: `${t("tablet.released", { table: a.table })} ${
+            r.restored === "original"
+              ? t("tablet.restoredOriginal")
+              : r.restored === "white"
+                ? t("tablet.restoredWhite")
+                : r.restored === "not_configured"
+                  ? t("tablet.restoredNone")
+                  : ""
+          }`.trim(),
+        });
+      } else if (r.status === "not_owner") {
+        tableLost();
+      } else {
+        // The lights did not go back: the table stays selected.
+        setTableMsg({
+          bad: true,
+          text: `${t("tablet.restoreFailed", { table: a.table })}${r.quota ? ` ${t("tablet.lightsQuota")}` : ""}`,
+        });
+      }
+    } catch (e) {
+      if (!unpairedCheck(e))
+        setTableMsg({ bad: true, text: t("tablet.restoreFailed", { table: a.table }) });
+    } finally {
+      setTableBusy(null);
+    }
+  }
+
+  const safetyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function pickSafety(color: string, wait = 0) {
+    const a = authRef.current;
+    if (!a || !isHexColor(color)) return;
+    setSafety(color);
+    if (safetyTimer.current) clearTimeout(safetyTimer.current);
+    // The colour wheel reports every step while it moves: save only where it stops.
+    safetyTimer.current = setTimeout(() => {
+      void safetyFn({ data: { ...a, color } })
+        .then((r) => {
+          if (r.status === "not_owner") tableLost();
+          else setTableMsg({ bad: false, text: t("tablet.safetySaved", { table: a.table }) });
+        })
+        .catch(() => setTableMsg({ bad: true, text: t("tablet.safetyError") }));
+    }, wait);
+  }
 
   /* ---------------------------------------------------------- actions */
   const callKey = useRef<string>("");
@@ -258,7 +401,10 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
         dispatch({ type: "call" });
         callKey.current = crypto.randomUUID();
         try {
-          await pressFn({ data: { ...authRef.current, kind: "call", key: callKey.current } });
+          const r = await pressFn({
+            data: { ...authRef.current, kind: "call", key: callKey.current },
+          });
+          if (r.result === "not_owner") tableLost();
         } catch {
           dispatch({ type: "attended" });
           toast.error(t("tablet.callError"));
@@ -276,7 +422,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
       if (r.audio === "blocked") toast.warning(t("tablet.audioBlocked"));
       if (r.audio === "error") toast.error(t("tablet.audioError"));
     },
-    [pressFn, sendLights, playAudio, t],
+    [pressFn, sendLights, playAudio, t, tableLost],
   );
 
   const attending = useRef(false);
@@ -286,6 +432,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     attending.current = true;
     try {
       const r = await pressFn({ data: { ...a, kind: "attend", key: crypto.randomUUID() } });
+      if (r.result === "not_owner") return tableLost();
       if (r.lightWarning) toast.warning(t("live.lightWarning"));
       dispatch({ type: "attended" });
     } catch {
@@ -359,8 +506,9 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     }
   }
 
-  const label = (id: TabletActionId) =>
+  const builtInLabel = (id: TabletActionId) =>
     id === "free1" || id === "free2" ? t("tablet.free") : t(`tablet.${id}`);
+  const label = (id: TabletActionId) => cfg.labels[id].trim() || builtInLabel(id);
 
   const lightsLine = !setup
     ? null
@@ -395,6 +543,8 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
             type="button"
             data-testid="grill"
             onClick={() => {
+              // This first touch is the browser's audio unlock.
+              unlocking.current ??= engine.current?.unlock() ?? null;
               void document.documentElement.requestFullscreen?.().catch(() => undefined);
               dispatch({ type: "grillOn" });
               if (!table) setGear(true);
@@ -493,6 +643,39 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
           onClose={() => setEditing(null)}
           closeLabel={t("tablet.close")}
         >
+          <label className="text-lg font-semibold" htmlFor="tablet-button-label">
+            {t("tablet.label")}
+          </label>
+          <input
+            id="tablet-button-label"
+            value={cfg.labels[editing]}
+            maxLength={LABEL_MAX}
+            placeholder={builtInLabel(editing)}
+            autoComplete="off"
+            onChange={(e) => dispatch({ type: "setLabel", id: editing, label: e.target.value })}
+            className="h-14 rounded-xl border-2 border-white/30 bg-white px-4 text-2xl font-bold uppercase text-black"
+          />
+          <p className="text-lg font-semibold">{t("tablet.position")}</p>
+          <div className="grid grid-cols-6 gap-2">
+            {cfg.order.map((other, i) => (
+              <button
+                key={other}
+                type="button"
+                data-pos={i + 1}
+                aria-label={t("tablet.positionN", { n: i + 1 })}
+                aria-pressed={other === editing}
+                onClick={() => {
+                  if (other !== editing) dispatch({ type: "move", id: editing, onto: other });
+                }}
+                className={cn(
+                  "h-14 rounded-xl border-4 text-2xl font-black",
+                  other === editing ? "border-white bg-emerald-600" : "border-white/20 bg-white/10",
+                )}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
           <p className="text-lg font-semibold">{t("tablet.color")}</p>
           <div className="grid grid-cols-4 gap-3">
             {(Object.keys(COLORS) as ColorName[]).map((c) => (
@@ -516,26 +699,91 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
 
       {gear && (
         <Sheet
-          title={t("tablet.chooseTable")}
+          title={t("tablet.settings")}
           onClose={() => setGear(false)}
           closeLabel={t("tablet.close")}
         >
+          <p className="text-lg font-semibold">
+            {table ? t("tablet.tableNow", { table }) : t("tablet.chooseTable")}
+          </p>
           <div className="grid grid-cols-3 gap-3">
             {TABLET_TABLES.map((n) => (
               <button
                 key={n}
                 type="button"
                 aria-pressed={table === n}
-                onClick={() => dispatch({ type: "selectTable", table: n })}
+                disabled={tableBusy !== null}
+                onClick={() => void pickTable(n)}
                 className={cn(
-                  "h-20 rounded-2xl border-4 text-3xl font-black",
+                  "h-20 rounded-2xl border-4 text-3xl font-black disabled:opacity-50",
                   table === n ? "border-white bg-emerald-600" : "border-white/20 bg-white/10",
                 )}
               >
-                {n}
+                {tableBusy === n ? "…" : n}
               </button>
             ))}
           </div>
+          {tableBusy !== null && (
+            <p role="status" className="text-lg font-semibold">
+              {t(tableBusy === "release" ? "tablet.restoring" : "tablet.connecting")}
+            </p>
+          )}
+          {tableMsg && (
+            <p
+              role={tableMsg.bad ? "alert" : "status"}
+              data-testid="table-msg"
+              data-bad={tableMsg.bad}
+              className={cn(
+                "rounded-xl p-3 text-lg font-semibold",
+                tableMsg.bad ? "bg-red-700" : "bg-emerald-700",
+              )}
+            >
+              {tableMsg.text}
+            </p>
+          )}
+          {table && (
+            <>
+              <p className="text-lg font-semibold">{t("tablet.safetyColor", { table })}</p>
+              <p className="text-sm text-white/70">{t("tablet.safetyHint")}</p>
+              <div className="grid grid-cols-4 gap-3">
+                {SAFETY_PRESETS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    data-safety={hex}
+                    aria-label={t("tablet.safetyPreset", { color: hex })}
+                    aria-pressed={safety === hex}
+                    onClick={() => pickSafety(hex)}
+                    style={{ backgroundColor: hex }}
+                    className={cn(
+                      "h-16 rounded-2xl border-4",
+                      safety === hex ? "border-white" : "border-transparent",
+                    )}
+                  />
+                ))}
+              </div>
+              <label className="flex items-center gap-3 text-base font-semibold">
+                <input
+                  type="color"
+                  value={safety}
+                  data-testid="safety-custom"
+                  onChange={(e) => pickSafety(e.target.value.toLowerCase(), 600)}
+                  className="h-14 w-20 rounded-lg border-2 border-white/40 bg-transparent"
+                />
+                {t("tablet.safetyCustom")}
+              </label>
+              <button
+                type="button"
+                data-testid="deselect"
+                disabled={tableBusy !== null}
+                onClick={() => void deselectTable()}
+                className="h-16 rounded-2xl border-4 border-white/40 bg-white/10 text-xl font-bold uppercase disabled:opacity-50"
+              >
+                {t("tablet.deselect")}
+              </button>
+              <p className="text-sm text-white/70">{t("tablet.deselectHint")}</p>
+            </>
+          )}
           {lightsLine && <p className="text-base text-white/80">{lightsLine}</p>}
           {setup &&
             (["show", "fuego"] as const).map((id) => (

@@ -1,11 +1,14 @@
 /**
  * Server side of the table tablet (/tablet). The tablet is a paired device: it
- * proves its token through screen_state, like every paired screen. Lights go
- * through the existing Tuya group commands, calls through ingest_button_event
- * and the SERVER bulbs through the existing shared-light sync. No music order
- * is ever created here: the tablet plays its own audio locally.
+ * proves its token through screen_state, like every paired screen. A table is
+ * held by one tablet at a time (tablet_table_claims); lights, calls and the
+ * safety colour are refused to a tablet that does not hold the table. Lights
+ * go through the existing Tuya group commands, calls through
+ * ingest_button_event and the SERVER bulbs through the existing shared-light
+ * sync. No music order is ever created here: the tablet plays its own audio.
  */
 import type { AppEnvironment, ScreenState } from "@/modules/shared/types";
+import type { Json } from "@/integrations/supabase/types";
 import {
   ACTIONS,
   MUSIC_ACTIONS,
@@ -13,6 +16,12 @@ import {
   type LightStatus,
   type MusicActionId,
 } from "@/modules/tablet/actions";
+import {
+  DEFAULT_SAFETY_COLOR,
+  hexToHsv,
+  isHexColor,
+  type GroupLightState,
+} from "@/modules/tablet/light-state";
 import { isTabletTable } from "@/modules/tablet/state";
 
 export interface TabletAuth {
@@ -22,11 +31,19 @@ export interface TabletAuth {
 }
 
 const FIRE_HUE = 20;
+/** A tablet that gave no sign of life for this long can lose its table to another one. */
+export const CLAIM_STALE_MS = 15 * 60_000;
+/** A selection that never got its light confirmation stops blocking after this long. */
+export const PENDING_STALE_MS = 60_000;
+
+async function admin() {
+  return (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+}
 
 async function verify(data: TabletAuth): Promise<AppEnvironment> {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const db = await admin();
   if (!isTabletTable(data.table)) throw new Error("Unauthorized");
-  const { data: raw, error } = await supabaseAdmin.rpc("screen_state", {
+  const { data: raw, error } = await db.rpc("screen_state", {
     p_screen_id: data.screenId,
     p_device_token: data.token,
   });
@@ -38,19 +55,240 @@ async function verify(data: TabletAuth): Promise<AppEnvironment> {
 }
 
 async function tableRow(table: number) {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data } = await supabaseAdmin
+  const db = await admin();
+  const { data } = await db
     .from("dining_tables")
-    .select("light_group_id, call_button, attend_button, call_click_type, attend_click_type")
+    .select(
+      "light_group_id, safety_color, call_button, attend_button, call_click_type, attend_click_type",
+    )
     .eq("table_number", table)
     .maybeSingle();
-  return data as {
-    light_group_id: string | null;
-    call_button: number | null;
-    attend_button: number | null;
-    call_click_type: string | null;
-    attend_click_type: string | null;
-  } | null;
+  return data;
+}
+
+const safetyOf = (row: { safety_color?: string | null } | null) =>
+  isHexColor(row?.safety_color) ? row.safety_color : DEFAULT_SAFETY_COLOR;
+
+async function logLight(table: number, group: string, result: string, error: string | null) {
+  const db = await admin();
+  await db.from("tuya_event_log").insert({
+    source: "tablet",
+    device_id: group,
+    table_number: table,
+    result,
+    error,
+  } as never);
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : "unknown_error");
+const isQuota = (err: string | null) => Boolean(err?.includes("=quota"));
+
+/* ------------------------------------------------------------- claims */
+
+async function readClaim(environment: AppEnvironment, table: number) {
+  const db = await admin();
+  const { data } = await db
+    .from("tablet_table_claims")
+    .select("screen_id, active, original_state, last_seen_at")
+    .eq("environment", environment)
+    .eq("table_number", table)
+    .maybeSingle();
+  return data;
+}
+
+/** True when this tablet holds the table; also records that it is alive. */
+async function holds(environment: AppEnvironment, data: TabletAuth): Promise<boolean> {
+  const db = await admin();
+  const { data: rows } = await db
+    .from("tablet_table_claims")
+    .update({ last_seen_at: new Date().toISOString() })
+    .eq("environment", environment)
+    .eq("table_number", data.table)
+    .eq("screen_id", data.screenId)
+    .eq("active", true)
+    .select("table_number");
+  return Boolean(rows?.length);
+}
+
+function isStale(claim: { active: boolean; last_seen_at: string }, now: number): boolean {
+  return now - Date.parse(claim.last_seen_at) > (claim.active ? CLAIM_STALE_MS : PENDING_STALE_MS);
+}
+
+export type ClaimResult =
+  | {
+      status: "connected";
+      lights: "sent" | "not_configured" | "demo";
+      originalSaved: boolean;
+      safetyColor: string;
+    }
+  | { status: "conflict" }
+  | { status: "has_other"; table: number }
+  | { status: "failed"; quota: boolean };
+
+/**
+ * Takes a table for this tablet. Order matters: reserve the table (so two
+ * tablets cannot both win), save what the lights look like now, send the
+ * safety colour, and only mark the table as held once the lights answered.
+ */
+export async function tabletClaim(data: TabletAuth): Promise<ClaimResult> {
+  const environment = await verify(data);
+  const db = await admin();
+  const now = Date.now();
+  const stamp = new Date(now).toISOString();
+  const mine = (patch: { active?: boolean; original_state?: Json }) =>
+    db
+      .from("tablet_table_claims")
+      .update({ last_seen_at: stamp, ...patch })
+      .eq("environment", environment)
+      .eq("table_number", data.table)
+      .eq("screen_id", data.screenId)
+      .select("table_number");
+
+  const { data: others } = await db
+    .from("tablet_table_claims")
+    .select("table_number")
+    .eq("environment", environment)
+    .eq("screen_id", data.screenId)
+    .neq("table_number", data.table);
+  const other = others?.[0];
+  if (other) return { status: "has_other", table: other.table_number };
+
+  const existing = await readClaim(environment, data.table);
+  const wasMine = existing?.screen_id === data.screenId && existing.active;
+  if (!existing) {
+    const { error } = await db.from("tablet_table_claims").insert({
+      environment,
+      table_number: data.table,
+      screen_id: data.screenId,
+      active: false,
+    });
+    // Another tablet reserved it between the read and the insert.
+    if (error) return { status: "conflict" };
+  } else if (existing.screen_id !== data.screenId) {
+    if (!isStale(existing, now)) return { status: "conflict" };
+    // Take over an abandoned table only if nobody touched it since we read it.
+    const { data: won } = await db
+      .from("tablet_table_claims")
+      .update({ screen_id: data.screenId, active: false, claimed_at: stamp, last_seen_at: stamp })
+      .eq("environment", environment)
+      .eq("table_number", data.table)
+      .eq("screen_id", existing.screen_id)
+      .eq("last_seen_at", existing.last_seen_at)
+      .select("table_number");
+    if (!won?.length) return { status: "conflict" };
+  } else {
+    await mine({});
+  }
+
+  const row = await tableRow(data.table);
+  const safetyColor = safetyOf(row);
+  const group = row?.light_group_id;
+  let lights: "sent" | "not_configured" | "demo" = "sent";
+  // A table that was already held keeps its first saved state: reading now would save the safety colour.
+  let original = (existing?.original_state ?? null) as GroupLightState | null;
+  if (environment !== "production") lights = "demo";
+  else if (!group) lights = "not_configured";
+  else {
+    const tuya = await import("./tuya.server");
+    if (!existing) {
+      try {
+        original = await tuya.getGroupState(group);
+        await mine({ original_state: original as unknown as Json });
+      } catch (e) {
+        original = null;
+        await logLight(data.table, group, "tablet_state_read_failed", message(e));
+      }
+    }
+    try {
+      await tuya.setGroupHsv(group, hexToHsv(safetyColor));
+      await logLight(data.table, group, "tablet_safety_sent", null);
+    } catch (e) {
+      const err = message(e);
+      await logLight(data.table, group, "light_command_failed", err);
+      // No answer from the lights: the table is not taken. A table already held stays held.
+      if (!wasMine)
+        await db
+          .from("tablet_table_claims")
+          .delete()
+          .eq("environment", environment)
+          .eq("table_number", data.table)
+          .eq("screen_id", data.screenId);
+      return { status: "failed", quota: isQuota(err) };
+    }
+  }
+  const { data: held } = await mine({ active: true });
+  if (!held?.length) return { status: "conflict" };
+  return { status: "connected", lights, originalSaved: original !== null, safetyColor };
+}
+
+export type ReleaseResult =
+  | { status: "released"; restored: "original" | "white" | "not_configured" | "demo" | "none" }
+  | { status: "not_owner" }
+  | { status: "restore_failed"; quota: boolean };
+
+/**
+ * Deselects the table: first puts the lights back, and only when they answer
+ * removes the assignment. A tablet that does not hold the table restores nothing.
+ */
+export async function tabletRelease(data: TabletAuth): Promise<ReleaseResult> {
+  const environment = await verify(data);
+  const db = await admin();
+  const claim = await readClaim(environment, data.table);
+  if (!claim) return { status: "released", restored: "none" };
+  if (claim.screen_id !== data.screenId) return { status: "not_owner" };
+  // Stay alive while restoring so no other tablet can take the table midway.
+  await db
+    .from("tablet_table_claims")
+    .update({ last_seen_at: new Date().toISOString() })
+    .eq("environment", environment)
+    .eq("table_number", data.table)
+    .eq("screen_id", data.screenId);
+  const row = await tableRow(data.table);
+  const group = row?.light_group_id;
+  let restored: "original" | "white" | "not_configured" | "demo" = "demo";
+  if (environment === "production" && !group) restored = "not_configured";
+  else if (environment === "production" && group) {
+    const tuya = await import("./tuya.server");
+    const original = claim.original_state as GroupLightState | null;
+    try {
+      if (original) {
+        await tuya.restoreGroupState(original);
+        restored = "original";
+      } else {
+        // The real state could not be read when the table was taken: normal white is the existing fallback.
+        await tuya.setGroupWhite(group);
+        restored = "white";
+      }
+      await logLight(data.table, group, `tablet_restore_${restored}_sent`, null);
+    } catch (e) {
+      const err = message(e);
+      await logLight(data.table, group, "light_command_failed", err);
+      return { status: "restore_failed", quota: isQuota(err) };
+    }
+  }
+  await db
+    .from("tablet_table_claims")
+    .delete()
+    .eq("environment", environment)
+    .eq("table_number", data.table)
+    .eq("screen_id", data.screenId);
+  return { status: "released", restored };
+}
+
+/** Saves the safety colour of the table this tablet holds. It is applied on RESET and on selection. */
+export async function tabletSafetyColor(
+  data: TabletAuth & { color: string },
+): Promise<{ status: "saved" | "not_owner" }> {
+  const environment = await verify(data);
+  if (!isHexColor(data.color)) throw new Error("Invalid color");
+  if (!(await holds(environment, data))) return { status: "not_owner" };
+  const db = await admin();
+  const { error } = await db
+    .from("dining_tables")
+    .update({ safety_color: data.color })
+    .eq("table_number", data.table);
+  if (error) throw new Error("Unable to save color");
+  return { status: "saved" };
 }
 
 export interface TabletTrack {
@@ -63,8 +301,10 @@ export interface TabletTrack {
 /** What this tablet can do for its table: direct light control and the songs of SHOW/FUEGO. */
 export async function tabletSetup(data: TabletAuth) {
   const environment = await verify(data);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const supabaseAdmin = await admin();
   const row = await tableRow(data.table);
+  // Also the tablet's heartbeat: a held table stays held while the tablet keeps asking.
+  const held = await holds(environment, data);
   const { data: rules } = await supabaseAdmin
     .from("music_rules" as never)
     .select("table_number, button, gesture, duration_seconds, track_id, track_path, track_name")
@@ -105,7 +345,13 @@ export async function tabletSetup(data: TabletAuth) {
     if (s?.signedUrl)
       music[id] = { path, name: name ?? "MP3", url: s.signedUrl, seconds: rule.duration_seconds };
   }
-  return { environment, lightsDirect: Boolean(row?.light_group_id), music };
+  return {
+    environment,
+    held,
+    lightsDirect: Boolean(row?.light_group_id),
+    safetyColor: safetyOf(row),
+    music,
+  };
 }
 
 /** Sends one light effect to the table's light group. Demo never dispatches lights. */
@@ -113,34 +359,35 @@ export async function tabletLights(
   data: TabletAuth & { effect: LightEffect },
 ): Promise<{ status: LightStatus; quota: boolean }> {
   const environment = await verify(data);
+  if (!(await holds(environment, data))) return { status: "not_owner", quota: false };
   if (environment !== "production") return { status: "demo", quota: false };
   const row = await tableRow(data.table);
   const group = row?.light_group_id;
   // No cloud light group for this table: its lights stay with Smart Life / the physical button.
   if (!group) return { status: "not_configured", quota: false };
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const tuya = await import("./tuya.server");
   let err: string | null = null;
   try {
     if (data.effect === "scene") await tuya.setGroupScene(group);
-    else await tuya.setGroupColour(group, data.effect === "fire" ? FIRE_HUE : 0);
+    else if (data.effect === "fire") await tuya.setGroupColour(group, FIRE_HUE);
+    else await tuya.setGroupHsv(group, hexToHsv(safetyOf(row)));
   } catch (e) {
-    err = e instanceof Error ? e.message : "unknown_error";
+    err = message(e);
   }
-  await supabaseAdmin.from("tuya_event_log").insert({
-    source: "tablet",
-    device_id: group,
-    table_number: data.table,
-    result: err ? "light_command_failed" : `tablet_${data.effect}_sent`,
-    error: err,
-  } as never);
-  return { status: err ? "failed" : "sent", quota: Boolean(err?.includes("=quota")) };
+  await logLight(
+    data.table,
+    group,
+    err ? "light_command_failed" : `tablet_${data.effect}_sent`,
+    err,
+  );
+  return { status: err ? "failed" : "sent", quota: isQuota(err) };
 }
 
 /** Waiter call / attended from the tablet, through the same state machine as the buttons. */
 export async function tabletPress(data: TabletAuth & { kind: "call" | "attend"; key: string }) {
   const environment = await verify(data);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  if (!(await holds(environment, data))) return { result: "not_owner", lightWarning: false };
+  const supabaseAdmin = await admin();
   const row = await tableRow(data.table);
   const call = data.kind === "call";
   const { data: res, error } = await supabaseAdmin.rpc("ingest_button_event", {
