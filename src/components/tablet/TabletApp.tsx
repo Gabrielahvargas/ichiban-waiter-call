@@ -282,7 +282,8 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
       const a = authRef.current;
       if (!a) return "none";
       const r = await lightsFn({ data: { ...a, effect } });
-      if (r.quota) toast.warning(t("tablet.lightsQuota"));
+      if (r.status === "partial") toast.warning(t("tablet.lightsPartial"));
+      else if (r.quota) toast.warning(t("tablet.lightsQuota"));
       if (r.status === "not_owner") tableLost();
       return r.status;
     },
@@ -313,7 +314,8 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
               : r.originalSaved
                 ? t("tablet.originalSaved")
                 : t("tablet.originalNotSaved");
-        setTableMsg({ bad: false, text: `${t("tablet.connected", { table: n })} ${note}` });
+        const warning = r.lights === "partial" ? ` ${t("tablet.lightsPartial")}` : "";
+        setTableMsg({ bad: false, text: `${t("tablet.connected", { table: n })}${warning} ${note}` });
       } else if (r.status === "conflict") {
         setTableMsg({ bad: true, text: t("tablet.conflict", { table: n }) });
       } else if (r.status === "has_other") {
@@ -593,7 +595,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
               {status}
               {lightsLine && (
                 <p className="truncate text-sm text-white/70" data-testid="tablet-lights">
-                  {lightNote === "failed" ? t("tablet.lightsFailed") : lightsLine}
+                  {lightNote === "partial" ? t("tablet.lightsPartial") : lightNote === "failed" ? t("tablet.lightsFailed") : lightsLine}
                 </p>
               )}
             </div>

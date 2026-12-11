@@ -36,7 +36,7 @@ export function playsAudio(origin: ActionOrigin, id: TabletActionId): boolean {
   return origin === "tablet" && ACTIONS[id].music !== null;
 }
 
-export type LightStatus = "sent" | "not_configured" | "failed" | "demo" | "none" | "not_owner";
+export type LightStatus = "sent" | "partial" | "not_configured" | "failed" | "demo" | "none" | "not_owner";
 export type AudioStatus = "started" | "no_track" | "blocked" | "error" | "skipped";
 
 export interface ActionDeps {

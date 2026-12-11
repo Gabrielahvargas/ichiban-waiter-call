@@ -59,6 +59,13 @@ describe("tablet actions by origin", () => {
     d.lights.mockRejectedValue(new Error("offline"));
     expect(await runAction("tablet", "show", d)).toEqual({ lights: "failed", audio: "started" });
   });
+  it.each(["show", "fuego"] as const)("partial %s lights keep local audio playing exactly once", async (id) => {
+    const d = deps();
+    d.lights.mockResolvedValue("partial");
+    expect(await runAction("tablet", id, d)).toEqual({ lights: "partial", audio: "started" });
+    expect(d.lights).toHaveBeenCalledTimes(1);
+    expect(d.audio.mock.calls).toEqual([[id]]);
+  });
   it("call and free buttons touch neither table lights nor audio", async () => {
     for (const id of ["call", "free1", "free2"] as const) {
       const d = deps();

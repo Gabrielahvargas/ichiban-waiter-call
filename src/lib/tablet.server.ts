@@ -83,6 +83,14 @@ async function logLight(table: number, group: string, result: string, error: str
 const message = (e: unknown) => (e instanceof Error ? e.message : "unknown_error");
 const isQuota = (err: string | null) => Boolean(err?.includes("=quota"));
 
+/** Only explicit successful Tuya replies count; never infer success from error text. */
+function partialReply(e: unknown): boolean {
+  if (!(e instanceof Error) || !("accepted" in e) || !("total" in e)) return false;
+  return typeof e.accepted === "number" && typeof e.total === "number" &&
+    Number.isInteger(e.accepted) && Number.isInteger(e.total) &&
+    e.accepted > 0 && e.accepted < e.total;
+}
+
 /* ------------------------------------------------------------- claims */
 
 async function readClaim(environment: AppEnvironment, table: number) {
@@ -117,7 +125,7 @@ function isStale(claim: { active: boolean; last_seen_at: string }, now: number):
 export type ClaimResult =
   | {
       status: "connected";
-      lights: "sent" | "not_configured" | "demo";
+      lights: "sent" | "partial" | "not_configured" | "demo";
       originalSaved: boolean;
       safetyColor: string;
     }
@@ -183,7 +191,7 @@ export async function tabletClaim(data: TabletAuth): Promise<ClaimResult> {
   const row = await tableRow(data.table);
   const safetyColor = safetyOf(row);
   const group = row?.light_group_id;
-  let lights: "sent" | "not_configured" | "demo" = "sent";
+  let lights: "sent" | "partial" | "not_configured" | "demo" = "sent";
   // A table that was already held keeps its first saved state: reading now would save the safety colour.
   let original = (existing?.original_state ?? null) as GroupLightState | null;
   if (environment !== "production") lights = "demo";
@@ -205,15 +213,20 @@ export async function tabletClaim(data: TabletAuth): Promise<ClaimResult> {
     } catch (e) {
       const err = message(e);
       await logLight(data.table, group, "light_command_failed", err);
-      // No answer from the lights: the table is not taken. A table already held stays held.
-      if (!wasMine)
-        await db
-          .from("tablet_table_claims")
-          .delete()
-          .eq("environment", environment)
-          .eq("table_number", data.table)
-          .eq("screen_id", data.screenId);
-      return { status: "failed", quota: isQuota(err) };
+      if (partialReply(e)) {
+        lights = "partial";
+        await logLight(data.table, group, "tablet_safety_partial", err);
+      } else {
+        // No answer from the lights: the table is not taken. A table already held stays held.
+        if (!wasMine)
+          await db
+            .from("tablet_table_claims")
+            .delete()
+            .eq("environment", environment)
+            .eq("table_number", data.table)
+            .eq("screen_id", data.screenId);
+        return { status: "failed", quota: isQuota(err) };
+      }
     }
   }
   const { data: held } = await mine({ active: true });
@@ -373,20 +386,22 @@ export async function tabletLights(
   if (!group) return { status: "not_configured", quota: false };
   const tuya = await import("./tuya.server");
   let err: string | null = null;
+  let partial = false;
   try {
     if (data.effect === "scene") await tuya.setGroupScene(group);
     else if (data.effect === "fire") await tuya.setGroupColour(group, FIRE_HUE);
     else await tuya.setGroupHsv(group, hexToHsv(safetyOf(row)));
   } catch (e) {
     err = message(e);
+    partial = partialReply(e);
   }
   await logLight(
     data.table,
     group,
-    err ? "light_command_failed" : `tablet_${data.effect}_sent`,
+    partial ? `tablet_${data.effect}_partial` : err ? "light_command_failed" : `tablet_${data.effect}_sent`,
     err,
   );
-  return { status: err ? "failed" : "sent", quota: isQuota(err) };
+  return { status: partial ? "partial" : err ? "failed" : "sent", quota: isQuota(err) };
 }
 
 /** Waiter call / attended from the tablet, through the same state machine as the buttons. */

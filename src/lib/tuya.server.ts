@@ -215,8 +215,9 @@ async function sendToDevices(
     })
     .filter(Boolean);
   if (failed.length) {
-    throw new Error(
-      `tuya_group_command_failed: ${failed.length}/${jobs.length} bulbs [${failed.join(", ")}]`,
+    throw Object.assign(
+      new Error(`tuya_group_command_failed: ${failed.length}/${jobs.length} bulbs [${failed.join(", ")}]`),
+      { accepted: jobs.length - failed.length, total: jobs.length },
     );
   }
 }

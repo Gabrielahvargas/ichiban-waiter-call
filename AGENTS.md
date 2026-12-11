@@ -31,3 +31,4 @@
 - Built-in tablet button and call-screen texts are resolved through `src/modules/tablet/labels.ts` with the shared `translate()`; `src/test/tablet-language.test.ts` fails if the ES/EN tablet keys differ. Why: no tablet label may be fixed to one language.
 - Keep the tablet's persisted `reset` action ID for END TABLE; table release stays in the settings sheet. Why: renaming visible labels must preserve saved button layouts and prevent accidental table release.
 - Tests that start two server calls at once must not rely on mocked dynamic imports resolving for both (one reached the real backend); simulate the interleaving with a hook instead. Why: preview and production share one database.
+- Tablet selection and effects accept partial group commands only with explicit positive accepted counts from Tuya; restore/release and physical flows stay strict. Why: one confirmed bulb may keep tablet service running without falsely reporting full control or restoration.

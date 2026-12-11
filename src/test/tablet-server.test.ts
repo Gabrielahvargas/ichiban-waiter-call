@@ -184,6 +184,19 @@ describe("selecting a table", () => {
     expect(await tabletClaim(auth)).toEqual({ status: "failed", quota: true });
     expect(claims()).toEqual([]);
   });
+  it("connects and saves the original state when one of two bulbs confirms the safety colour", async () => {
+    m.hsv.mockRejectedValue(Object.assign(new Error("tuya_group_command_failed: 1/2 bulbs [x=quota]"), { accepted: 1, total: 2 }));
+    expect(await tabletClaim(auth)).toMatchObject({ status: "connected", lights: "partial", originalSaved: true });
+    expect(claimOf()).toMatchObject({ screen_id: A, active: true, original_state: ORIGINAL });
+    expect(logged()).toContain("tablet_safety_partial");
+  });
+  it("does not connect if zero bulbs confirm, or if the acceptance count is invalid", async () => {
+    for (const accepted of [0, -1, 0.5, 3]) {
+      m.hsv.mockRejectedValue(Object.assign(new Error("tuya_group_command_failed: 2/2 bulbs [x=quota]"), { accepted, total: 2 }));
+      expect(await tabletClaim(auth)).toEqual({ status: "failed", quota: true });
+      expect(claims()).toEqual([]);
+    }
+  });
   it("still connects when the real state cannot be read, and says it was not saved", async () => {
     m.read.mockRejectedValue(new Error("tuya_status_failed"));
     const r = await tabletClaim(auth);
@@ -289,6 +302,13 @@ describe("deselecting a table", () => {
     expect(await tabletRelease(auth)).toEqual({ status: "restore_failed", quota: false });
     expect(claimOf()).toMatchObject({ screen_id: A, active: true });
   });
+  it("partial restoration still cannot release the table or report original restored", async () => {
+    hold(A);
+    m.restore.mockRejectedValue(Object.assign(new Error("tuya_group_command_failed: 1/2 bulbs [x=quota]"), { accepted: 1, total: 2 }));
+    expect(await tabletRelease(auth)).toEqual({ status: "restore_failed", quota: true });
+    expect(await tabletRelease(auth, true)).toEqual({ status: "restore_failed", quota: true });
+    expect(claimOf()).toMatchObject({ screen_id: A, active: true, original_state: ORIGINAL });
+  });
   it("another tablet can neither restore nor free the table", async () => {
     hold(B);
     expect(await tabletRelease(auth)).toEqual({ status: "not_owner" });
@@ -346,6 +366,14 @@ describe("tablet lights", () => {
       status: "failed",
       quota: true,
     });
+  });
+  it.each(["scene", "fire", "safety"] as const)("reports partial %s when one bulb confirms without retrying", async (effect) => {
+    const error = Object.assign(new Error("tuya_group_command_failed: 1/2 bulbs [x=quota]"), { accepted: 1, total: 2 });
+    const send = effect === "scene" ? m.scene : effect === "fire" ? m.colour : m.hsv;
+    send.mockRejectedValue(error);
+    expect(await tabletLights({ ...auth, effect })).toEqual({ status: "partial", quota: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(logged()).toContain(`tablet_${effect}_partial`);
   });
   it("demo screens never dispatch real lights", async () => {
     screen.screen!.environment = "demo";
