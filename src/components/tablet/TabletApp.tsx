@@ -348,15 +348,19 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
           dispatch({ type: "clearTable" });
         }
         setTableMsg({
-          bad: false,
+          bad: r.restored === "partial" || r.restored === "failed",
           text: `${r.status === "released" ? t("tablet.released", { table: a.table }) : ""} ${
-            r.restored === "original"
-              ? t("tablet.restoredOriginal")
-              : r.restored === "white"
-                ? t("tablet.restoredWhite")
-                : r.restored === "not_configured"
-                  ? t("tablet.restoredNone")
-                  : ""
+            r.restored === "partial"
+              ? t("tablet.restoredPartial")
+              : r.restored === "failed"
+                ? t("tablet.restoredFailed")
+                : r.restored === "original"
+                  ? t("tablet.restoredOriginal")
+                  : r.restored === "white"
+                    ? t("tablet.restoredWhite")
+                    : r.restored === "not_configured"
+                      ? t("tablet.restoredNone")
+                      : ""
           }`.trim(),
         });
       } else if (r.status === "not_owner") {

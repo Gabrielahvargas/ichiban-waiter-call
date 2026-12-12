@@ -590,6 +590,8 @@ export const en = {
     restoredWhite: "No saved state: the lights were left on normal white.",
     restoredNone: "This table has no direct light control; nothing was changed.",
     restoreFailed: "Table {table}'s lights could not be restored. The table is still selected.",
+    restoredPartial: "Only some bulbs went back to their original state; the others did not respond.",
+    restoredFailed: "The lights did not respond and were left as they were.",
     label: "Button text",
     position: "Position",
     positionN: "Position {n}",

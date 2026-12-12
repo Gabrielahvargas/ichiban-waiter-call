@@ -237,16 +237,18 @@ export async function tabletClaim(data: TabletAuth): Promise<ClaimResult> {
 export type ReleaseResult =
   | {
       status: "released" | "restored";
-      restored: "original" | "white" | "not_configured" | "demo" | "none";
+      restored: "original" | "white" | "not_configured" | "demo" | "none" | "partial" | "failed";
     }
   | { status: "not_owner" }
   | { status: "restore_failed"; quota: boolean };
 
 /**
- * Deselects the table: first puts the lights back, and only when they answer
- * removes the assignment. A tablet that does not hold the table restores nothing.
- * With `keep`, it is the RESTORE button: same restore, the table stays held and
- * its saved original state is kept for later.
+ * Deselects the table: first tries to put the lights back, then always removes
+ * the assignment, reporting "partial" or "failed" when not every bulb answered,
+ * so a bulb Tuya refuses can never trap the tablet on a table. A tablet that
+ * does not hold the table restores nothing. With `keep`, it is the RESTORE
+ * button: the table stays held with its saved state, and no bulb answering is
+ * an error.
  */
 export async function tabletRelease(data: TabletAuth, keep = false): Promise<ReleaseResult> {
   const environment = await verify(data);
@@ -263,7 +265,7 @@ export async function tabletRelease(data: TabletAuth, keep = false): Promise<Rel
     .eq("screen_id", data.screenId);
   const row = await tableRow(data.table);
   const group = row?.light_group_id;
-  let restored: "original" | "white" | "not_configured" | "demo" = "demo";
+  let restored: "original" | "white" | "not_configured" | "demo" | "partial" | "failed" = "demo";
   if (environment === "production" && !group) restored = "not_configured";
   else if (environment === "production" && group) {
     const tuya = await import("./tuya.server");
@@ -281,7 +283,10 @@ export async function tabletRelease(data: TabletAuth, keep = false): Promise<Rel
     } catch (e) {
       const err = message(e);
       await logLight(data.table, group, "light_command_failed", err);
-      return { status: "restore_failed", quota: isQuota(err) };
+      const some = partialReply(e);
+      if (keep && !some) return { status: "restore_failed", quota: isQuota(err) };
+      restored = some ? "partial" : "failed";
+      await logLight(data.table, group, `tablet_restore_${restored}`, err);
     }
   }
   if (keep) return { status: "restored", restored };

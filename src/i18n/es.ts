@@ -592,6 +592,8 @@ export const es: Dictionary = {
     restoredWhite: "No había estado guardado: las luces quedaron en blanco normal.",
     restoredNone: "Esta mesa no tiene control directo de luces; no se cambió nada.",
     restoreFailed: "No se pudieron restaurar las luces de la mesa {table}. La mesa sigue seleccionada.",
+    restoredPartial: "Solo una parte de los focos volvió a su estado original; los demás no respondieron.",
+    restoredFailed: "Las luces no respondieron y quedaron como estaban.",
     label: "Texto del botón",
     position: "Posición",
     positionN: "Posición {n}",

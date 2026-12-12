@@ -296,18 +296,25 @@ describe("deselecting a table", () => {
     expect(await tabletRelease(auth, true)).toEqual({ status: "not_owner" });
     expect(m.restore).not.toHaveBeenCalled();
   });
-  it("keeps the table when the restore fails", async () => {
+  it("frees the table even when no bulb answers, and says the lights were not restored", async () => {
     hold(A);
     m.restore.mockRejectedValue(new Error("2001 device is offline"));
-    expect(await tabletRelease(auth)).toEqual({ status: "restore_failed", quota: false });
-    expect(claimOf()).toMatchObject({ screen_id: A, active: true });
+    expect(await tabletRelease(auth)).toEqual({ status: "released", restored: "failed" });
+    expect(claims()).toEqual([]);
   });
-  it("partial restoration still cannot release the table or report original restored", async () => {
+  it("RESTORE keeps the table and reports the failure when no bulb answers", async () => {
+    hold(A);
+    m.restore.mockRejectedValue(new Error("2001 device is offline"));
+    expect(await tabletRelease(auth, true)).toEqual({ status: "restore_failed", quota: false });
+    expect(claimOf()).toMatchObject({ screen_id: A, active: true, original_state: ORIGINAL });
+  });
+  it("a bulb Tuya refuses never traps the tablet: partial restore is reported, never as original", async () => {
     hold(A);
     m.restore.mockRejectedValue(Object.assign(new Error("tuya_group_command_failed: 1/2 bulbs [x=quota]"), { accepted: 1, total: 2 }));
-    expect(await tabletRelease(auth)).toEqual({ status: "restore_failed", quota: true });
-    expect(await tabletRelease(auth, true)).toEqual({ status: "restore_failed", quota: true });
+    expect(await tabletRelease(auth, true)).toEqual({ status: "restored", restored: "partial" });
     expect(claimOf()).toMatchObject({ screen_id: A, active: true, original_state: ORIGINAL });
+    expect(await tabletRelease(auth)).toEqual({ status: "released", restored: "partial" });
+    expect(claims()).toEqual([]);
   });
   it("another tablet can neither restore nor free the table", async () => {
     hold(B);
