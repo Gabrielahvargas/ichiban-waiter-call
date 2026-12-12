@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ACTIONS, playsAudio, runAction, type ActionDeps } from "@/modules/tablet/actions";
+import { ACTIONS, grillLights, playsAudio, runAction, type ActionDeps } from "@/modules/tablet/actions";
 import {
   TABLET_KEY,
   defaultConfig,
@@ -226,5 +226,25 @@ describe("table light state", () => {
         { code: "work_mode", value: "colour" },
       ]),
     ).toEqual([{ code: "switch_led", value: false }]);
+  });
+});
+
+describe("TURN GRILL ON puts the table lights back to their normal light", () => {
+  it("asks once for the saved original light and reports it sent", async () => {
+    const restore = vi.fn().mockResolvedValue({ status: "restored", restored: "original" });
+    expect(await grillLights(restore)).toBe("sent");
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [{ status: "restored", restored: "partial" }, "partial"],
+    [{ status: "restored", restored: "white" }, "sent"],
+    [{ status: "restored", restored: "not_configured" }, "not_configured"],
+    [{ status: "restore_failed" }, "failed"],
+    [{ status: "not_owner" }, "not_owner"],
+  ] as const)("%o -> %s", async (reply, expected) => {
+    expect(await grillLights(async () => reply)).toBe(expected);
+  });
+  it("a call that throws is a light failure, never a crash", async () => {
+    expect(await grillLights(() => Promise.reject(new Error("offline")))).toBe("failed");
   });
 });

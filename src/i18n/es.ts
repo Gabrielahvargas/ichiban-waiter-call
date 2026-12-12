@@ -544,6 +544,7 @@ export const es: Dictionary = {
   tablet: {
     grill: "ENCENDER GRILL",
     grillHint: "Toca para confirmar. Esto no enciende el grill.",
+    grillLightsFailed: "Las luces de la mesa no respondieron y no volvieron a su luz normal.",
     show: "SHOW",
     fuego: "FUEGO",
     call: "LLAMAR A MESERO",

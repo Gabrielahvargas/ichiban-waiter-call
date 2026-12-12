@@ -25,6 +25,7 @@ import {
   type DeviceSession,
 } from "@/modules/screens/api";
 import {
+  grillLights,
   runAction,
   type AudioStatus,
   type LightEffect,
@@ -437,6 +438,17 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
     [pressFn, sendLights, playAudio, t, tableLost],
   );
 
+  /** TURN GRILL ON: the lights leave the safety colour and go back to their normal light. */
+  async function grillOn() {
+    const a = authRef.current;
+    if (!a) return;
+    const lights = await grillLights(() => restoreFn({ data: a }));
+    setLightNote(lights === "failed" ? null : lights);
+    if (lights === "not_owner") tableLost();
+    else if (lights === "partial") toast.warning(t("tablet.lightsPartial"));
+    else if (lights === "failed") toast.error(t("tablet.grillLightsFailed"));
+  }
+
   const attending = useRef(false);
   async function confirmAttended() {
     const a = authRef.current;
@@ -559,6 +571,7 @@ function TabletPanel({ session, onUnpaired }: { session: DeviceSession; onUnpair
               void document.documentElement.requestFullscreen?.().catch(() => undefined);
               dispatch({ type: "grillOn" });
               if (!table) setGear(true);
+              else void grillOn();
             }}
             className="flex size-full touch-manipulation flex-col items-center justify-center gap-6 bg-red-600 p-8 text-white"
           >

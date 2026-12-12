@@ -542,6 +542,7 @@ export const en = {
   tablet: {
     grill: "TURN GRILL ON",
     grillHint: "Tap to confirm. This does not power the grill.",
+    grillLightsFailed: "The table lights did not respond and did not go back to their normal light.",
     show: "SHOW",
     fuego: "FIRE",
     call: "CALL WAITER",

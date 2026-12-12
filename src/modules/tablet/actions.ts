@@ -63,3 +63,23 @@ export async function runAction(
   const [l, a] = await Promise.all([lights, audio]);
   return { lights: l, audio: a };
 }
+
+/** What the RESTORE call answered, reduced to what the tablet needs to know. */
+export type RestoreReply =
+  | { status: "restored" | "released"; restored: string }
+  | { status: "not_owner" }
+  | { status: "restore_failed" };
+
+/**
+ * TURN GRILL ON: the table's lights go back to the normal light they had before
+ * the table was selected. It reuses the RESTORE call, so the table stays held.
+ */
+export async function grillLights(restore: () => Promise<RestoreReply>): Promise<LightStatus> {
+  const r = await restore().catch(() => ({ status: "restore_failed" }) as const);
+  if (r.status === "not_owner") return "not_owner";
+  if (r.status === "restore_failed" || r.restored === "failed") return "failed";
+  if (r.restored === "partial") return "partial";
+  if (r.restored === "not_configured") return "not_configured";
+  if (r.restored === "demo") return "demo";
+  return "sent";
+}
