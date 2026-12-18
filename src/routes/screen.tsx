@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { useSpatialNav } from "@/lib/spatial-nav";
 import { getScreenSoundUrl } from "@/modules/screens/sound.functions";
 import { reconcileScreenServerLight } from "@/modules/screens/light.functions";
+import { startWakeLock, stopWakeLock, wakeLockActive } from "@/modules/screens/wake-lock";
 
 /** True when the value is a time zone the runtime can format (IANA name or "UTC"). */
 function isValidTimeZone(tz?: string | null): boolean {
@@ -118,6 +119,13 @@ function ScreenPage() {
   useEffect(() => {
     setSession(readDeviceSession());
     setHydrated(true);
+  }, []);
+
+  // The display is a wall-mounted TV or tablet: keep it awake the whole time
+  // the app is open, and hand the screen back to the device when it closes.
+  useEffect(() => {
+    void startWakeLock();
+    return () => void stopWakeLock();
   }, []);
 
   if (!hydrated) return null;
@@ -305,6 +313,12 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
   const [audioHost, setAudioHost] = useState<HTMLDivElement | null>(null);
   const [pinSession, setPinSession] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [screenAwake, setScreenAwake] = useState(false);
+
+  // The menu reports whether the device is really holding the display awake.
+  useEffect(() => {
+    if (mode === "menu") setScreenAwake(wakeLockActive());
+  }, [mode]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(serverNow()), 500);
@@ -530,6 +544,7 @@ function DisplayView({ session, onUnpaired }: { session: DeviceSession; onUnpair
           onAudio={() => setMode("audio")}
           tables={state?.screen.tables ?? null}
           orientation={orientation}
+          screenAwake={screenAwake}
           onToggleOrientation={() => void changeOrientation(orientation === "portrait" ? "landscape" : "portrait")}
         />
       )}
@@ -655,6 +670,7 @@ function MenuOverlay({
   onAudio,
   tables,
   orientation,
+  screenAwake,
   onToggleOrientation,
 }: {
   onClose: () => void;
@@ -662,6 +678,7 @@ function MenuOverlay({
   onAudio: () => void;
   tables: number[] | null;
   orientation: ScreenOrientation;
+  screenAwake: boolean;
   onToggleOrientation: () => void;
 }) {
   const { t } = useI18n();
@@ -698,6 +715,8 @@ function MenuOverlay({
       <dl className="mt-[2vh] grid grid-cols-2 gap-x-8 gap-y-1 text-sm text-muted-foreground">
         <dt>{t("screen.tablesShown")}</dt>
         <dd className="tabular">{tables ? tables.join(", ") : TABLE_NUMBERS.join(", ")}</dd>
+        <dt>{t("screen.keepAwake")}</dt>
+        <dd>{screenAwake ? t("screen.keepAwakeOn") : t("screen.keepAwakeOff")}</dd>
       </dl>
       <p className="mt-2 text-xs text-muted-foreground">{t("screen.remoteNote")}</p>
     </Overlay>
