@@ -42,6 +42,11 @@ export const Route = createFileRoute("/screen")({
     meta: [
       { title: "Call display — Ichiban Waiter Calls" },
       { name: "description", content: "Standalone waiter call display for TVs, tablets and touch computers." },
+      { name: "theme-color", content: "#0f141d" },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { name: "apple-mobile-web-app-title", content: "Ichiban Pantalla" },
       { property: "og:title", content: "Call display — Ichiban Waiter Calls" },
       {
         property: "og:description",
@@ -49,6 +54,11 @@ export const Route = createFileRoute("/screen")({
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+    ],
+    links: [
+      { rel: "manifest", href: "/screen-manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/screen-apple-touch-icon.png" },
+      { rel: "icon", href: "/screen-icon-192.png", type: "image/png", sizes: "192x192" },
     ],
   }),
   component: ScreenPage,
