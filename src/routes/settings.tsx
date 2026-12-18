@@ -7,6 +7,7 @@ import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { MusicRuleCard } from "@/components/music/MusicRuleCard";
 import { Protected } from "@/components/Protected";
 import { supabase } from "@/integrations/supabase/client";
+import screenApk from "@/assets/ichiban-pantalla.apk.asset.json";
 import { useI18n } from "@/i18n";
 import { useSettings } from "@/modules/config/useSettings";
 import { callRpc } from "@/modules/shared/rpc";
@@ -285,6 +286,17 @@ function SettingsPage() {
               value={draft.gateway_external_id ?? ""}
               onChange={(v) => set("gateway_external_id", v)}
             />
+          </Section>
+
+          <Section title={t("settings.screenAppSection")}>
+            <p className="text-sm text-muted-foreground">{t("settings.screenAppHint")}</p>
+            <a
+              href={screenApk.url}
+              download="ichiban-pantalla.apk"
+              className="inline-block rounded-md bg-primary px-5 py-2 font-semibold text-primary-foreground"
+            >
+              {t("settings.screenAppDownload")}
+            </a>
           </Section>
 
           <Section title={t("settings.buttonsSection")} className="lg:col-span-2">

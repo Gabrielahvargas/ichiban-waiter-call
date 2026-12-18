@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.lovable.ping_serve_ease.twa",
+        "sha256_cert_fingerprints": ["E9:12:77:B2:47:00:F3:FF:E6:65:0A:67:D3:A7:11:5C:DE:AC:F9:40:10:56:0E:44:36:DB:67:66:08:9B:15:EE"]
+      }
+    }]
