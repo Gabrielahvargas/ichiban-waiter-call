@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAttendCall } from "@/modules/calls/useAttendCall";
 import { CallGrid } from "@/components/CallGrid";
 import { Button } from "@/components/ui/button";
+import screenApk from "@/assets/ichiban-pantalla.apk.asset.json";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { SoundUnlockBanner } from "@/components/SoundUnlockBanner";
 import { ShowAudioControl } from "@/components/music/ShowAudioControl";
@@ -697,13 +698,21 @@ function MenuOverlay({
   );
 
   return (
-    <Overlay title={t("screen.menu")} hint={t("screen.remoteHint")} onClose={onClose}>
+    <Overlay title={t("screen.menu")} hint={t("screen.remoteHint")} onClose={onClose} scrollable>
       <div className="flex w-full max-w-md flex-col gap-[1.5vh]">
-        {items.map((item, i) => (
+        <Button
+          asChild
+          variant="outline"
+          className="h-auto min-h-12 justify-start whitespace-normal rounded-md px-6 py-[2vh] text-left font-display text-xl font-bold uppercase"
+        >
+          <a href={screenApk.url} download="ichiban-pantalla.apk" data-nav-initial>
+            {t("settings.screenAppDownload")}
+          </a>
+        </Button>
+        {items.map((item) => (
           <Button
             key={item.key}
             type="button"
-            data-nav-initial={i === 0 ? true : undefined}
             onClick={item.run}
             variant="outline"
             className="h-auto min-h-12 justify-start whitespace-normal rounded-md px-6 py-[2vh] text-left font-display text-xl font-bold uppercase"
